@@ -1,0 +1,261 @@
+// 분석 — 표준 표 + 달력 → 리포트에 들어갈 모든 숫자. (문장은 report.js)
+// 같은 자료·같은 설정이면 언제나 같은 결과가 나온다.
+
+import { makeCalendar, toDate, dow, addDays, daysInMonth, nextMonth, WEEKDAYS } from './calendar.js';
+import { ols, mape, pearson } from './stats.js';
+
+const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
+const avg = (a, f) => (a.length ? sum(a, f) / a.length : 0);
+const groupBy = (a, k) => a.reduce((m, x) => { const key = typeof k === 'function' ? k(x) : x[k]; (m[key] ||= []).push(x); return m; }, {});
+const pct = (a, b) => (b ? a / b - 1 : null);
+
+// 계절 영향을 받는 상품 (이름으로 판별)
+const SEASONAL = /ICE|아이스|HOT|핫|에이드|펀치|스무디|빙수|프라페/i;
+
+export function analyze(tables, settings = {}) {
+  const cal = makeCalendar(settings);
+  const daily = tables.daily.filter((d) => d.sales > 0);
+  if (daily.length < 28) return { error: '일별 매출이 4주(28일) 이상 있어야 리포트를 만들 수 있습니다.' };
+
+  const first = daily[0].date, last = daily[daily.length - 1].date;
+  const d0 = toDate(first);
+  const trendOf = (s) => (toDate(s) - d0) / 864e5 / 30; // 첫날부터 경과 개월
+  const days = daily.map((d) => ({
+    ...d, dow: dow(d.date), month: d.date.slice(0, 7),
+    pub: cal.isPublicHoliday(d.date), hol: cal.holiday(d.date),
+    rest: cal.isRestDay(d.date), weekend: cal.isWeekend(d.date), vac: cal.isVacation(d.date), t: trendOf(d.date),
+  }));
+
+  // ── 1부: 월별 표 ─────────────────────────────────────────
+  const months = Object.entries(groupBy(days, 'month')).sort(([a], [b]) => a.localeCompare(b)).map(([m, ds]) => {
+    const sales = sum(ds, (d) => d.sales), orders = sum(ds, (d) => d.orders);
+    const wk = ds.filter((d) => !d.rest), rs = ds.filter((d) => d.rest);
+    return { month: m, days: ds.length, sales, orders, ticket: orders ? sales / orders : null, dailyAvg: sales / ds.length,
+      weekendShare: sum(ds.filter((d) => d.weekend), (d) => d.sales) / sales,
+      weekdayAvg: avg(wk, (d) => d.sales), restAvg: avg(rs, (d) => d.sales), full: ds.length >= daysInMonth(m) - 1 };
+  });
+  months.forEach((m, i) => { m.mom = i ? pct(m.sales, months[i - 1].sales) : null; });
+  const fullMonths = months.filter((m) => m.full);
+  const firstM = fullMonths[0] || months[0], lastM = fullMonths[fullMonths.length - 1] || months[months.length - 1];
+
+  // 연휴 구간(연속된 공휴일·주말 묶음 중 특별일 포함) — 월 매출 중 비중
+  const clusters = [];
+  for (let i = 0; i < days.length; i++) {
+    if (!days[i].hol?.special) continue;
+    let a = i, b = i;
+    while (b < days.length - 1 && days[b + 1].hol?.special) b++;          // 이어진 명절 공휴일
+    if (a > 0 && days[a - 1].rest) a--;                                   // 앞뒤 쉬는 날은 하루씩만 붙인다
+    if (b < days.length - 1 && days[b + 1].rest) b++;
+    const span = days.slice(a, b + 1);
+    if (!clusters.some((c) => c.from === span[0].date)) {
+      const mm = months.find((m) => m.month === span[0].month);
+      clusters.push({ from: span[0].date, to: span[span.length - 1].date, n: span.length, name: days[i].hol.name.replace(/ 연휴/, ''),
+        sales: sum(span, (d) => d.sales), share: sum(span, (d) => d.sales) / mm.sales });
+    }
+    i = b;
+  }
+
+  // 요일 패턴 (방학·공휴일 뺀 날 기준)
+  const normal = days.filter((d) => !d.vac && !d.pub);
+  const base = normal.length >= 14 ? normal : days;
+  const byDow = WEEKDAYS.map((w, i) => {
+    const ds = base.filter((d) => d.dow === i);
+    return { dow: i, name: w, n: ds.length, avg: avg(ds, (d) => d.sales), orders: avg(ds, (d) => d.orders), ticket: sum(ds, (d) => d.orders) ? sum(ds, (d) => d.sales) / sum(ds, (d) => d.orders) : null };
+  });
+  const midweek = avg(byDow.filter((d) => d.dow >= 2 && d.dow <= 4 && d.n), (d) => d.avg);
+  byDow.forEach((d) => { d.ratio = midweek ? d.avg / midweek : null; });
+  const restWeek = avg(byDow.filter((d) => d.dow === 0 || d.dow === 6), (d) => d.avg);
+  const workWeek = avg(byDow.filter((d) => d.dow >= 1 && d.dow <= 5), (d) => d.avg);
+  const dowBasis = base === normal ? `${normal[0]?.date} ~ ${normal[normal.length - 1]?.date} (방학·공휴일 제외)` : '전체 기간';
+
+  // 공휴일(평일에 걸린 날) — 평소 같은 요일 대비
+  const pubDays = days.filter((d) => d.pub && !d.weekend).map((d) => ({ date: d.date, name: d.hol.name, sales: d.sales,
+    ratio: byDow[d.dow].avg ? d.sales / byDow[d.dow].avg : null }));
+  const ticketCV = (() => { const t = byDow.filter((d) => d.ticket).map((d) => d.ticket); const m = avg(t, (x) => x); return Math.sqrt(avg(t, (x) => (x - m) ** 2)) / m; })();
+
+  // ── 1부: 시간대 변화 (첫 달 → 마지막 달) ──────────────────
+  let hourly = null;
+  const hPeriods = [...new Set(tables.hourly.map((h) => h.period))].sort();
+  if (hPeriods.length >= 2) {
+    const a = hPeriods[0], b = hPeriods[hPeriods.length - 1];
+    const A = groupBy(tables.hourly.filter((h) => h.period === a), 'hour'), B = groupBy(tables.hourly.filter((h) => h.period === b), 'hour');
+    const totA = sum(tables.hourly.filter((h) => h.period === a), (h) => h.amount);
+    const rows = [];
+    for (let h = 0; h < 24; h++) {
+      const va = sum(A[h] || [], (x) => x.amount), vb = sum(B[h] || [], (x) => x.amount);
+      if (!va && !vb) continue;
+      rows.push({ hour: h, a: va, b: vb, change: pct(vb, va), shareA: va / totA });
+    }
+    const main = rows.filter((r) => r.shareA >= 0.01);
+    const sorted = [...main].sort((x, y) => x.change - y.change);
+    hourly = { from: a, to: b, rows, main, worst: sorted.slice(0, 3), best: sorted.slice(-2).reverse(),
+      peak: [...rows].sort((x, y) => y.b - x.b)[0], excluded: rows.filter((r) => r.shareA < 0.01).map((r) => r.hour) };
+  }
+
+  // ── 1부: 구역·카테고리·상품 ──────────────────────────────
+  let products = null;
+  const pPeriods = [...new Set(tables.products.map((p) => p.period))].filter((p) => /^\d{4}-\d{2}$/.test(p)).sort();
+  if (pPeriods.length) {
+    const pf = pPeriods[0], pl = pPeriods[pPeriods.length - 1];
+    const P = tables.products.filter((p) => pPeriods.includes(p.period));
+    const zones = [...new Set(P.map((p) => p.zone))];
+    const zoneRows = zones.map((z) => {
+      const by = pPeriods.map((m) => sum(P.filter((p) => p.zone === z && p.period === m), (p) => p.amount));
+      return { zone: z, by, change: pct(by[by.length - 1], by[0]) };
+    });
+    const lastTotal = sum(P.filter((p) => p.period === pl), (p) => p.amount);
+    zoneRows.forEach((r) => { r.share = r.by[r.by.length - 1] / lastTotal; });
+    zoneRows.sort((a, b) => b.by[b.by.length - 1] - a.by[a.by.length - 1]);
+    const cats = [...new Set(P.map((p) => p.category))];
+    const catRows = cats.map((c) => {
+      const vf = sum(P.filter((p) => p.category === c && p.period === pf), (p) => p.amount), vl = sum(P.filter((p) => p.category === c && p.period === pl), (p) => p.amount);
+      return { category: c, last: vl, first: vf, change: pct(vl, vf), share: vl / lastTotal };
+    }).filter((r) => r.last || r.first).sort((a, b) => b.last - a.last);
+    // 상품 (구역 합침)
+    const key = (p) => p.product;
+    const agg = (m) => { const g = groupBy(P.filter((p) => p.period === m), key); const o = {}; for (const [k, v] of Object.entries(g)) o[k] = { qty: sum(v, (x) => x.qty), amount: sum(v, (x) => x.amount), category: v[0].category, zone: v[0].zone }; return o; };
+    const byM = Object.fromEntries(pPeriods.map((m) => [m, agg(m)]));
+    const L = byM[pl], F = byM[pf];
+    const items = Object.entries(L).filter(([, v]) => v.amount > 0).map(([name, v]) => ({ name, ...v,
+      qtyChange: F[name]?.qty ? pct(v.qty, F[name].qty) : null, share: v.amount / lastTotal })).sort((a, b) => b.amount - a.amount);
+    const top10 = items.slice(0, 10);
+    const top30 = items.slice(0, 30).filter((i) => i.qtyChange !== null);
+    const held = [...top30].filter((i) => i.qtyChange >= -0.1).sort((a, b) => b.qtyChange - a.qtyChange).slice(0, 4);
+    const dropped = [...top30].sort((a, b) => a.qtyChange - b.qtyChange).slice(0, 4);
+    const unsold = Object.entries(L).filter(([, v]) => v.qty === 0).length;
+    products = { from: pf, to: pl, periods: pPeriods, zones: zoneRows, categories: catRows, top10, held, dropped, unsold,
+      top10Share: sum(top10, (i) => i.amount) / lastTotal, byM, lastTotal };
+  }
+
+  // ── 채널 ─────────────────────────────────────────────────
+  let channels = null;
+  const cPeriods = [...new Set(tables.channels.map((c) => c.period))].filter(Boolean).sort();
+  if (cPeriods.length) {
+    const cl = cPeriods[cPeriods.length - 1];
+    const rows = tables.channels.filter((c) => c.period === cl);
+    const tot = sum(rows, (c) => c.sales);
+    channels = { period: cl, rows: rows.map((c) => ({ ...c, share: c.sales / tot })).sort((a, b) => b.sales - a.sales), discount: sum(rows, (c) => c.discount) };
+  }
+
+  // ── 2부: 예측 모델 ───────────────────────────────────────
+  const y = days.map((d) => Math.log(d.sales));
+  const hasVac = days.some((d) => d.vac) && days.some((d) => !d.vac);
+  const coreNames = ['휴일', ...(hasVac ? ['방학'] : []), '추세'];
+  const coreRow = (d, t = d.t) => [d.rest ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t];
+  const core = ols(days.map((d) => coreRow(d)), y, coreNames);
+  const detNames = ['토', '일', '금', '공휴일', ...(hasVac ? ['방학'] : []), '추세'];
+  const hasPubWeekday = days.some((d) => d.pub && !d.weekend);
+  const detRow = (d, t = d.t, pubAsSunday = false) => {
+    const ph = d.pub && !d.weekend;
+    return [d.dow === 6 ? 1 : 0, (d.dow === 0 || (pubAsSunday && ph)) ? 1 : 0, d.dow === 5 && !ph ? 1 : 0, ph && !pubAsSunday ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t];
+  };
+  const detail = hasPubWeekday ? ols(days.map((d) => detRow(d)), y, detNames) : null;
+  if (!core) return { error: '회귀 계산을 할 수 없습니다 (자료가 너무 단조롭습니다).' };
+
+  // 변수 기여도 (하나씩 뺐을 때 R² 하락) — 핵심 모델
+  const contrib = coreNames.map((nm, j) => {
+    const X = days.map((d) => coreRow(d).filter((_, i) => i !== j));
+    const m = ols(X, y, coreNames.filter((_, i) => i !== j));
+    const alone = ols(days.map((d) => [coreRow(d)[j]]), y, [nm]);
+    return { name: nm, drop: m ? core.r2 - m.r2 : null, alone: alone ? alone.r2 : null };
+  });
+  const corr = coreNames.map((a, i) => coreNames.map((b, j) => pearson(days.map((d) => coreRow(d)[i]), days.map((d) => coreRow(d)[j]))));
+  const corrY = coreNames.map((nm, i) => pearson(days.map((d) => coreRow(d)[i]), y));
+  // 원 단위 R²
+  const fittedWon = core.fitted.map((f) => Math.exp(f));
+  const meanS = avg(days, (d) => d.sales);
+  const r2Won = 1 - days.reduce((s, d, i) => s + (d.sales - fittedWon[i]) ** 2, 0) / days.reduce((s, d) => s + (d.sales - meanS) ** 2, 0);
+
+  // 검증: 마지막 14일을 빼고 만든 모델로 그 14일 맞히기
+  function backtest(rowFn, names) {
+    const cut = days.length - 14;
+    const tr = days.slice(0, cut), te = days.slice(cut);
+    const m = ols(tr.map((d) => rowFn(d)), tr.map((d) => Math.log(d.sales)), names);
+    if (!m) return null;
+    const pred = te.map((d) => Math.exp(m.predict(rowFn(d))));
+    const act = te.map((d) => d.sales);
+    return { from: te[0].date, to: te[te.length - 1].date, mape: mape(act, pred), sumErr: sum(pred) / sum(act) - 1, trainTo: tr[tr.length - 1].date };
+  }
+  const coreBT = backtest((d) => coreRow(d), coreNames);
+  const detBT = detail ? backtest((d) => detRow(d), detNames) : null;
+  const coreFit = mape(days.map((d) => d.sales), fittedWon);
+
+  // 예측: 마지막 달 다음 3개월, 시나리오 3개 (추세: 보수 그대로 / 기준 절반 / 낙관 멈춤)
+  const fMonths = [1, 2, 3].map((i) => nextMonth(last.slice(0, 7), i)); // 마지막 자료 달의 다음 3개월
+  const tLast = trendOf(last);
+  const SC = { 보수: 1, 기준: 0.5, 낙관: 0 };
+  // 로그 모델을 원 단위로 되돌릴 때 평균 보정: exp(σ²/2)
+  function forecast(model, rowFn) {
+    const adj = Math.exp(model.sse / model.df / 2);
+    return fMonths.map((m) => {
+      const n = daysInMonth(m);
+      const out = { month: m, weekend: 0, pubWeekday: 0, holidays: [], vacDays: 0 };
+      const dayList = [];
+      for (let i = 1; i <= n; i++) {
+        const date = `${m}-${String(i).padStart(2, '0')}`;
+        const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date) };
+        if (d.weekend) out.weekend++; else if (d.pub) { out.pubWeekday++; out.holidays.push({ date, name: cal.holiday(date).name }); }
+        if (d.vac) out.vacDays++;
+        const t = trendOf(date);
+        const v = {};
+        for (const [k, f] of Object.entries(SC)) v[k] = adj * Math.exp(model.predict(rowFn(d, tLast + f * (t - tLast), true)));
+        dayList.push({ ...d, ...v });
+      }
+      for (const k of Object.keys(SC)) out[k] = sum(dayList, (d) => d[k]);
+      out.restAvg = avg(dayList.filter((d) => d.rest), (d) => d.기준);
+      out.workAvg = avg(dayList.filter((d) => !d.rest), (d) => d.기준);
+      out.days = dayList;
+      out.adj = adj;
+      return out;
+    });
+  }
+  const coreF = forecast(core, (d, t) => coreRow(d, t));
+  const detF = detail ? forecast(detail, (d, t) => detRow(d, t, true)) : null;
+  coreF.forEach((f) => { f.vsLast = pct(f.기준, lastM.sales); });
+  const total = (F, k) => sum(F, (f) => f[k]);
+  const fTotals = { 보수: total(coreF, '보수'), 기준: total(coreF, '기준'), 낙관: total(coreF, '낙관') };
+  const pastTotal = sum(months, (m) => m.sales);
+
+  // 상품·카테고리·구역 예측: 마지막 달 비중 + 계절 상품 비중 변화 속도의 절반
+  let pForecast = null;
+  if (products && products.periods.length >= 1) {
+    const per = products.periods, byM = products.byM;
+    const totals = per.map((m) => sum(Object.values(byM[m]), (v) => v.amount));
+    const names = Object.keys(byM[products.to]).filter((n) => byM[products.to][n].amount > 0);
+    const shareSeries = (n) => per.map((m, i) => (byM[m][n]?.amount || 0) / totals[i]);
+    const rows = names.map((n) => {
+      const s = shareSeries(n), sl = s[s.length - 1];
+      const slope = per.length > 1 && SEASONAL.test(n) ? (sl - s[0]) / (per.length - 1) : 0;
+      const L = byM[products.to][n];
+      return { name: n, category: L.category, zone: L.zone, price: L.qty ? L.amount / L.qty : null, last: L.amount, seasonal: slope !== 0,
+        shares: fMonths.map((_, i) => Math.max(0, sl + 0.5 * slope * (i + 1))) };
+    });
+    fMonths.forEach((_, i) => { const tot = sum(rows, (r) => r.shares[i]); rows.forEach((r) => { r.shares[i] /= tot; }); });
+    rows.forEach((r) => {
+      r.f = coreF.map((f, i) => r.shares[i] * f.기준);
+      r.q = r.f.map((v) => (r.price ? Math.round(v / r.price) : null));
+      r.total = sum(r.f);
+    });
+    rows.sort((a, b) => b.total - a.total);
+    const roll = (k) => Object.entries(groupBy(rows, k)).map(([name, rs]) => ({ name, f: fMonths.map((_, i) => sum(rs, (r) => r.f[i])),
+      shareLast: sum(rs, (r) => r.last) / products.lastTotal, shareEnd: sum(rs, (r) => r.shares[2]) })).sort((a, b) => sum(b.f) - sum(a.f));
+    pForecast = { items: rows.slice(0, 15), categories: roll('category'), zones: roll('zone') };
+  }
+
+  // 실행 제안 재료
+  const peaks = [];
+  for (const f of coreF) for (const h of f.holidays) peaks.push({ ...h, value: f.days.find((d) => d.date === h.date)?.기준 });
+  const vacStarts = coreF.flatMap((f) => f.days.filter((d, i, a) => d.vac && (i === 0 ? !cal.isVacation(addDays(d.date, -1)) : !a[i - 1].vac)).map((d) => d.date));
+  const lowMonth = [...coreF].sort((a, b) => a.기준 - b.기준)[0];
+  const highMonth = [...coreF].sort((a, b) => b.기준 - a.기준)[0];
+
+  return {
+    meta: { first, last, nDays: days.length, months: months.map((m) => m.month), zones: products?.zones.map((z) => z.zone) || [],
+      hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
+    months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
+    hourly, products, channels,
+    model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac },
+    forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
+      peaks, vacStarts, lowMonth, highMonth },
+  };
+}

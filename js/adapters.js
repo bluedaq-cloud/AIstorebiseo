@@ -1,0 +1,325 @@
+// 읽기 어댑터 — 양식이 제각각인 엑셀/CSV를 "표준 표"로 바꾼다.
+// 분석 코드는 표준 표만 본다. 새 양식이 오면 여기 대응표(SYN)와 판별 규칙만 고친다.
+//
+// 표준 표
+//   daily    : { date:'YYYY-MM-DD', sales, orders }
+//   products : { period:'YYYY-MM', zone, category, product, qty, amount }
+//   hourly   : { period, hour(0~23), qty, amount }            (전체 매장 합)
+//   hourlyProducts : { period, zone, product, hour, qty, amount }
+//   channels : { period, channel, sub, delivery, orders, sales, discount }
+//
+// 법인명·사업자번호 열은 읽지 않는다 (저장·표시하지 않음).
+
+import { readXlsx, readCsv } from './xlsx.js';
+
+// 열 이름 대응표: 표준 이름 → 양식별로 쓰이는 이름들 (공백 무시 비교)
+export const SYN = {
+  date: ['영업일자', '일자', '날짜', '매출일자', '판매일자', 'date'],
+  period: ['영업기간', '기간'],
+  weekday: ['요일'],
+  hourLabel: ['영업시간', '시간대', '시간'],
+  sales: ['실매출', '실매출액', '실판매금액', '매출', '매출액', 'sales'],
+  orders: ['주문건수', '주문수', '건수', '결제건수', 'orders'],
+  zone: ['매장명', '매장', '구역'],
+  category: ['판매카테고리', '카테고리', '분류', '상품분류'],
+  product: ['상품명', '메뉴명', '품목명', '상품'],
+  qty: ['판매수량', '수량'],
+  amount: ['실판매금액', '실상품매출', '판매금액', '매출금액', '금액'],
+  channel: ['주문채널', '채널'],
+  sub: ['세부채널'],
+  delivery: ['전달방식'],
+  discount: ['총할인', '할인합계', '할인 합계'],
+};
+
+const norm = (s) => String(s ?? '').replace(/\s+/g, '').trim();
+
+export function num(v) {
+  if (v === null || v === undefined) return 0;
+  const s = String(v).replace(/[,\s원]/g, '');
+  if (s === '' || s === '-') return 0;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// '26-02-28', '2026-02-28', '2026.02.28', '20260228', 엑셀 날짜 일련번호 → 'YYYY-MM-DD'
+export function parseDate(v) {
+  const s = String(v ?? '').trim();
+  let m = /^(\d{2}|\d{4})[-./](\d{1,2})[-./](\d{1,2})/.exec(s);
+  if (m) {
+    const y = m[1].length === 2 ? 2000 + +m[1] : +m[1];
+    return `${y}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+  }
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(+s) * 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+function findHeader(rows, mustAny) {
+  for (let i = 0; i < Math.min(rows.length, 8); i++) {
+    const cells = rows[i].map(norm);
+    if (mustAny.every((group) => group.some((g) => cells.includes(norm(g))))) return i;
+  }
+  return -1;
+}
+
+function colMap(header) {
+  const cells = header.map(norm);
+  const map = {};
+  for (const [key, names] of Object.entries(SYN)) {
+    for (const n of names) {
+      const i = cells.indexOf(norm(n));
+      if (i >= 0) { map[key] = i; break; }
+    }
+  }
+  return map;
+}
+
+const isTotalRow = (r) => /합계|총계|소계|total/i.test(norm(r[0])) || /합계/.test(norm(r[1] ?? ''));
+
+// 파일 이름에서 'N월' 힌트와 내려받은 날짜(연도 추정용)를 뽑는다.
+function nameHints(name) {
+  const m = /(\d{1,2})월/.exec(name);
+  const d = /(20\d{2})(\d{2})(\d{2})/.exec(name);
+  return { month: m ? +m[1] : null, dlYear: d ? +d[1] : null, dlMonth: d ? +d[2] : null };
+}
+
+function periodFromRange(s) {
+  const m = /^(\S+)\s*~\s*(\S+)/.exec(String(s ?? ''));
+  const a = parseDate(m ? m[1] : s);
+  return a ? a.slice(0, 7) : null;
+}
+
+// 파일 하나의 종류를 알아낸다.
+export function detectKind(name, rows) {
+  const n = norm(name);
+  const top = rows.slice(0, 3).map((r) => r.map(norm));
+  const flat = top.flat();
+  if (/시간별상품/.test(n) || flat.includes('00시')) return 'hourlyProducts';
+  if (/주문채널/.test(n) || flat.includes('주문채널')) return 'channels';
+  if (/상품판매량|상품별/.test(n) || (flat.includes('상품명') && flat.includes('판매수량'))) return 'products';
+  if (/시간별매출/.test(n) || flat.includes('영업시간')) return 'hourlySummary';
+  if (/요일별/.test(n)) return 'weekdaySummary';
+  if (/일자별|일별/.test(n)) return 'daily';
+  // 최소 양식(일별 CSV): 날짜 + 매출
+  const h = findHeader(rows, [SYN.date, SYN.sales]);
+  if (h >= 0) {
+    const first = rows[h + 1]?.[colMap(rows[h]).date];
+    if (parseDate(first)) return 'daily';
+    if (/~/.test(String(first))) return 'weekdaySummary';
+  }
+  return 'unknown';
+}
+
+// 합계 줄 대조
+function checkTotal(rows, hIdx, col, label, file, checks) {
+  const last = rows[rows.length - 1];
+  if (!isTotalRow(last) || col === undefined) return;
+  let sum = 0;
+  for (const r of rows.slice(hIdx + 1, -1)) if (!isTotalRow(r)) sum += num(r[col]);
+  const tot = num(last[col]);
+  const ok = Math.abs(sum - tot) <= Math.max(1, Math.abs(tot) * 1e-6);
+  checks.push({ file, ok, msg: ok ? `${label} 합계 일치` : `${label}: 줄 합 ${sum.toLocaleString()} ≠ 합계 줄 ${tot.toLocaleString()}` });
+}
+
+function parseDaily(rows, file, out, checks) {
+  const h = findHeader(rows, [SYN.date, SYN.sales]);
+  if (h < 0) throw new Error('일별 파일에서 날짜·매출 열을 찾지 못했습니다');
+  const c = colMap(rows[h]);
+  let n = 0;
+  for (const r of rows.slice(h + 1)) {
+    if (isTotalRow(r)) continue;
+    const d = parseDate(r[c.date]);
+    if (!d) continue;
+    out.daily.push({ date: d, sales: num(r[c.sales]), orders: c.orders !== undefined ? num(r[c.orders]) : 0 });
+    n++;
+  }
+  checkTotal(rows, h, c.sales, '실매출', file, checks);
+  return { rowsRead: n };
+}
+
+function parseSummary(rows, file, kind, out, checks) {
+  const key = kind === 'hourlySummary' ? SYN.hourLabel : SYN.weekday;
+  const h = findHeader(rows, [key, SYN.sales]);
+  if (h < 0) throw new Error('요약 파일에서 열 이름을 찾지 못했습니다');
+  const c = colMap(rows[h]);
+  const periodCol = c.date ?? c.period;
+  let period = null, total = 0;
+  const hourly = [];
+  for (const r of rows.slice(h + 1)) {
+    if (isTotalRow(r)) continue;
+    period = period || periodFromRange(r[periodCol]);
+    total += num(r[c.sales]);
+    if (kind === 'hourlySummary') {
+      const hm = /(\d{1,2})\s*시/.exec(String(r[c.hourLabel]));
+      if (hm) hourly.push({ hour: +hm[1], qty: c.orders !== undefined ? num(r[c.orders]) : 0, amount: num(r[c.sales]) });
+    }
+  }
+  checkTotal(rows, h, c.sales, '실매출', file, checks);
+  out.summaries.push({ kind, period, total, file });
+  if (kind === 'hourlySummary') out._hourlySummary.push({ period, rows: hourly });
+  return { period };
+}
+
+function parseProducts(rows, file, hint, out, checks) {
+  const h = findHeader(rows, [SYN.product, SYN.qty]);
+  if (h < 0) throw new Error('상품 파일에서 상품명·판매수량 열을 찾지 못했습니다');
+  const c = colMap(rows[h]);
+  let n = 0;
+  const list = [];
+  for (const r of rows.slice(h + 1)) {
+    if (isTotalRow(r)) continue;
+    const product = String(r[c.product] ?? '').trim();
+    if (!product) continue;
+    list.push({ period: null, zone: String(r[c.zone] ?? '').trim() || '전체', category: String(r[c.category] ?? '').trim() || '기타',
+      product, qty: num(r[c.qty]), amount: num(r[c.amount]) });
+    n++;
+  }
+  checkTotal(rows, h, c.amount, '실 판매금액', file, checks);
+  out._pending.push({ hint, list, target: 'products' });
+  return { rowsRead: n };
+}
+
+function parseHourlyProducts(rows, file, hint, out, checks) {
+  // 1행: 00시 … 23시, 합계 (각 2칸) / 2행: 매장명 · 상품번호 · 상품명 · (판매수량, 실 상품매출) × 25
+  const hourRow = rows.findIndex((r) => r.map(norm).includes('00시'));
+  if (hourRow < 0) throw new Error('시간별 상품 파일에서 시간 머리줄을 찾지 못했습니다');
+  const head = rows[hourRow + 1];
+  const c = colMap(head);
+  const hourCols = [];
+  rows[hourRow].forEach((v, i) => {
+    const m = /^(\d{1,2})시$/.exec(norm(v));
+    if (m) hourCols.push({ hour: +m[1], q: i, a: i + 1 });
+  });
+  const list = [];
+  let zone = '';
+  let totalRow = null;
+  for (const r of rows.slice(hourRow + 2)) {
+    const first = String(r[c.zone] ?? '').trim();
+    if (/^총\s*합계/.test(first)) { totalRow = r; continue; }
+    if (/합계$/.test(first)) continue;
+    if (first) zone = first;
+    const product = String(r[c.product] ?? '').trim();
+    if (!product) continue;
+    for (const hc of hourCols) {
+      const qty = num(r[hc.q]), amount = num(r[hc.a]);
+      if (qty || amount) list.push({ period: null, zone, product, hour: hc.hour, qty, amount });
+    }
+  }
+  if (totalRow) {
+    const byHour = hourCols.map((hc) => list.filter((x) => x.hour === hc.hour).reduce((s, x) => s + x.amount, 0));
+    const bad = hourCols.filter((hc, i) => Math.abs(byHour[i] - num(totalRow[hc.a])) > 1);
+    checks.push({ file, ok: bad.length === 0, msg: bad.length === 0 ? '시간대별 총 합계 일치' : `시간대 ${bad.map((b) => b.hour + '시').join(', ')} 총 합계 불일치` });
+  }
+  out._pending.push({ hint, list, target: 'hourlyProducts' });
+  return { rowsRead: list.length };
+}
+
+function parseChannels(rows, file, out, checks) {
+  const h = findHeader(rows, [SYN.channel, SYN.delivery]);
+  if (h < 0) throw new Error('주문채널 파일에서 열 이름을 찾지 못했습니다');
+  const c = colMap(rows[h]);
+  let channel = '', sub = '', period = null, sum = 0;
+  for (const r of rows.slice(h + 1)) {
+    if (isTotalRow(r)) continue;
+    if (String(r[c.channel] ?? '').trim()) { channel = String(r[c.channel]).trim(); sub = String(r[c.sub] ?? '').trim(); }
+    period = period || periodFromRange(r[c.period ?? 0]);
+    const delivery = String(r[c.delivery] ?? '').trim();
+    if (delivery !== '전체') continue; // 채널마다 전체·배달·포장·내점 줄이 붙는다 → 전체 줄만 쓴다
+    sum += num(r[c.sales]);
+    out._channels.push({ period: null, channel, sub, delivery, orders: num(r[c.orders]), sales: num(r[c.sales]), discount: num(r[c.discount]) });
+  }
+  const last = rows[rows.length - 1];
+  if (isTotalRow(last)) {
+    const tot = num(last[c.sales]);
+    const ok = Math.abs(sum - tot) <= 1;
+    checks.push({ file, ok, msg: ok ? '채널별 실매출 합계 일치' : `채널 '전체' 줄 합 ${sum.toLocaleString()} ≠ 합계 줄 ${tot.toLocaleString()}` });
+  }
+  return { period };
+}
+
+// 여러 파일을 읽어 표준 표로 만든다. files: [{ name, data:ArrayBuffer|string }]
+export async function loadFiles(files) {
+  const out = { daily: [], products: [], hourly: [], hourlyProducts: [], channels: [],
+    summaries: [], _pending: [], _hourlySummary: [], _channels: [] };
+  const checks = [];
+  const fileInfo = [];
+  for (const f of files) {
+    const hint = nameHints(f.name);
+    let rows;
+    try {
+      rows = /\.csv$/i.test(f.name) ? readCsv(typeof f.data === 'string' ? f.data : new TextDecoder('utf-8').decode(f.data)) : await readXlsx(f.data);
+    } catch (e) {
+      fileInfo.push({ name: f.name, kind: 'error', note: '파일을 열지 못했습니다: ' + e.message });
+      continue;
+    }
+    const kind = detectKind(f.name, rows);
+    try {
+      let info = {};
+      if (kind === 'daily') info = parseDaily(rows, f.name, out, checks);
+      else if (kind === 'hourlySummary' || kind === 'weekdaySummary') info = parseSummary(rows, f.name, kind, out, checks);
+      else if (kind === 'products') info = parseProducts(rows, f.name, hint, out, checks);
+      else if (kind === 'hourlyProducts') info = parseHourlyProducts(rows, f.name, hint, out, checks);
+      else if (kind === 'channels') {
+        const before = out._channels.length;
+        const r = parseChannels(rows, f.name, out, checks);
+        for (let i = before; i < out._channels.length; i++) out._channels[i].period = r.period;
+        info = r;
+      } else { fileInfo.push({ name: f.name, kind, note: '어떤 자료인지 알아보지 못했습니다 (확인 필요)' }); continue; }
+      fileInfo.push({ name: f.name, kind, ...info });
+    } catch (e) {
+      fileInfo.push({ name: f.name, kind, note: e.message });
+    }
+  }
+
+  // 일별: 같은 날짜가 여러 번 오면 마지막 것을 쓴다
+  const byDate = new Map();
+  for (const d of out.daily) byDate.set(d.date, d);
+  out.daily = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+
+  // 날짜가 없는 파일(상품·시간별 상품)의 기간 정하기: 파일 이름 'N월' + 일별 자료의 연도
+  const months = [...new Set(out.daily.map((d) => d.date.slice(0, 7)).concat(out.summaries.map((s) => s.period).filter(Boolean)))];
+  const resolve = (hint) => {
+    if (!hint.month) return null;
+    const mm = String(hint.month).padStart(2, '0');
+    const known = months.filter((m) => m.endsWith('-' + mm)).sort();
+    if (known.length) return known[known.length - 1];
+    if (hint.dlYear) return `${hint.dlMonth && hint.month > hint.dlMonth ? hint.dlYear - 1 : hint.dlYear}-${mm}`;
+    return null;
+  };
+  for (const p of out._pending) {
+    const period = resolve(p.hint) || '기간 미상';
+    if (period === '기간 미상') checks.push({ file: p.target, ok: false, msg: '파일 이름에서 몇 월 자료인지 알 수 없습니다 (확인 필요)' });
+    for (const x of p.list) { x.period = period; out[p.target].push(x); }
+  }
+  out.channels = out._channels;
+
+  // 시간대 전체 합: 시간별 상품 파일 → 없으면 시간별 매출요약
+  const hp = new Map();
+  for (const x of out.hourlyProducts) {
+    const k = x.period + '|' + x.hour;
+    const v = hp.get(k) || { period: x.period, hour: x.hour, qty: 0, amount: 0 };
+    v.qty += x.qty; v.amount += x.amount; hp.set(k, v);
+  }
+  const hpPeriods = new Set(out.hourlyProducts.map((x) => x.period));
+  out.hourly = [...hp.values()];
+  for (const s of out._hourlySummary) {
+    if (s.period && !hpPeriods.has(s.period)) for (const r of s.rows) out.hourly.push({ period: s.period, ...r });
+  }
+  out.hourly.sort((a, b) => a.period.localeCompare(b.period) || a.hour - b.hour);
+
+  // 같은 달 파일끼리 대조: 일별 합 vs 요일별·시간별 요약 합
+  for (const s of out.summaries) {
+    if (!s.period) continue;
+    const dsum = out.daily.filter((d) => d.date.startsWith(s.period)).reduce((a, d) => a + d.sales, 0);
+    if (!dsum) continue;
+    const ok = Math.abs(dsum - s.total) <= 1;
+    checks.push({ file: s.file, ok, msg: ok ? `${s.period} 일별 합계와 일치` : `${s.period} 일별 합 ${dsum.toLocaleString()} ≠ 이 파일 ${s.total.toLocaleString()}` });
+  }
+
+  delete out._pending; delete out._hourlySummary; delete out._channels;
+  return { tables: out, checks, fileInfo };
+}
