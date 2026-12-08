@@ -17,7 +17,7 @@
   <!-- 로그인 · 가입 -->
   <section data-view="login" class="view">
     <div class="hero">
-      <h1>매출 엑셀을 올리면,<br><span>클과장이 다음 3개월을 예측</span>해 드립니다.</h1>
+      <h1>매출 엑셀을 올리면,<br><span>클과장이 앞날을 예측하고 홍보글</span>까지 써 드립니다.</h1>
       <p>POS에서 내려받은 월별 매출 엑셀을 올리고 <b>리포트 요청</b>을 누르세요. 요일·휴일·방학 효과를 계산해 매출 흐름, 예측, 실행 제안을 한 장으로 정리합니다.</p>
       <div class="flow">
         <div class="flow-card">
@@ -66,7 +66,18 @@
     <div class="svc-head"><span class="svc-no">서비스 1</span><h2>AI 매출예측 리포트</h2><span id="svc1-state" class="tag"></span></div>
     <div class="card step">
       <h2><span class="num">1</span> 매출 자료 올리기</h2>
-      <p>POS 관리자 화면에서 내려받은 엑셀(.xlsx)을 <b>여러 달, 여러 개 한꺼번에</b> 올리세요. 일자별 매출은 꼭 필요하고, 상품·시간대·요일·채널 파일이 있으면 리포트가 더 자세해집니다. 일별 CSV(날짜·실매출·주문건수)만 있어도 됩니다.</p>
+      <p>POS 관리자 화면에서 내려받은 엑셀(.xlsx)을 <b>파일 이름 그대로</b> 올리세요. <b>한 달씩 올려도 쌓입니다</b> — 새 달은 더해지고, 같은 달을 다시 올리면 새 파일로 바뀝니다. 처음에는 지난 2~3개월치를 올려 주세요.</p>
+      <details class="guide"><summary>POS에서 어떤 파일을 받나요?</summary>
+        <p class="small">매출 리포트 메뉴에서 기간을 <b>한 달</b>로 정하고 엑셀로 내려받습니다. 메뉴 이름은 POS마다 조금씩 다릅니다.</p>
+        <ol class="small">
+          <li><b>일자별 매출</b> — 꼭 필요 (예: 일자별매출요약)</li>
+          <li>상품 판매량 — 구역·카테고리·상품 분석과 상품별 예측 (예: 매장별 상품 판매량)</li>
+          <li>시간별 상품매출 또는 시간별 매출 — 시간대 변화 (예: 시간별상품매출요약)</li>
+          <li>요일별 매출 — 검산용 (예: 요일별매출요약)</li>
+          <li>주문채널별 매출 — 키오스크·QR·배달 비중 (예: 주문채널별매출상세)</li>
+        </ol>
+        <p class="small muted">일별 CSV(날짜·실매출·주문건수)만 있어도 리포트는 나옵니다.</p>
+      </details>
       <label id="drop" class="drop">
         <input id="file-input" type="file" accept=".xlsx,.csv" multiple hidden>
         <b>여기로 파일을 끌어 놓거나 눌러서 고르세요</b>

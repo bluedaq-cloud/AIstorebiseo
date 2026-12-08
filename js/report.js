@@ -27,11 +27,20 @@ const josa = (word, withB, noB) => {
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const pv = (p) => (p < 0.001 ? '<0.001' : p.toFixed(3));
 
+// 휴대폰에서는 CSS가 줄마다 카드로 바꾼다 (td의 data-label이 칸 이름)
 function table(head, rows, opts = {}) {
   const cls = opts.cls ? ` class="${opts.cls}"` : '';
+  const label = head.map((h) => String(h).replace(/<[^>]+>/g, '').replace(/"/g, ''));
   return `<div class="tbl-wrap"><table${cls}><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${
-    rows.map((r) => `<tr${r.hl ? ' class="hl"' : ''}>${(r.cells || r).map((c, i) => `<td${i && opts.num !== false ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')
+    rows.map((r) => `<tr${r.hl ? ' class="hl"' : ''}>${(r.cells || r).map((c, i) => `<td data-label="${label[i] || ''}"${i && opts.num !== false ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')
   }</tbody></table></div>`;
+}
+
+// 날짜 칸 (앞으로 2주·4주 달력)
+const hName = (n) => String(n || '').replace(/^대체공휴일\((.+)\)$/, '$1 대체');
+function dayCell(d) {
+  const cls = d.level === '바쁨' ? 'busy' : d.level === '한산' ? 'slow' : '';
+  return `<div class="day ${cls}"><span class="dd">${dlabel(d.date)} <em>${WEEKDAYS[d.dow]}</em></span>${d.hol ? `<span class="hn">${esc(hName(d.hol.name))}</span>` : ''}<b>${만(d.기준)}</b><small>${만(d.lo)}~${만(d.hi)}</small><i>${d.level}</i></div>`;
 }
 
 // 막대그래프 (SVG). items: [{label, value, lo?, hi?, tone?}]
@@ -169,6 +178,9 @@ export function renderReport(r, ctx) {
       <p class="note">단위: 백만 원. 가격을 바꾸면 수량은 다시 계산해야 합니다.</p>`;
   }
 
+  const D = F.daily4;
+  const btPlain = bt ? `<b>얼마나 맞나.</b> ${dlabel(bt.trainTo)}까지 자료로 그다음 2주(${dlabel(bt.from)}~${dlabel(bt.to)})를 맞혀 보니, 하루 평균 ${(bt.mape * 100).toFixed(0)}% 차이 났고 2주 합계는 실제보다 ${Math.abs(bt.sumErr * 100).toFixed(0)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 나왔습니다.${bt.sumErr > 0.03 ? ' 최근 하락이 모델보다 가팔랐다는 뜻이라, <b>기준 예측은 낙관적일 수 있습니다</b>.' : bt.sumErr < -0.03 ? ' 최근 흐름이 모델보다 좋았다는 뜻이라, 기준 예측은 보수적일 수 있습니다.' : ''}` : '';
+
   // ── 실행 제안 ──
   const acts = [];
   if (r.hourly && r.hourly.worst.length) {
@@ -220,6 +232,38 @@ export function renderReport(r, ctx) {
   const corrHead = ['', ...md.coreNames];
   const corrRows = md.coreNames.map((a, i) => [a, ...md.corr[i].map((v) => v.toFixed(2))]);
 
+  // ── 점주 한 장 ──
+  const lastDay = new Date(`${r.meta.last}T00:00:00`);
+  const gap = Math.floor((new Date(generatedAt.getFullYear(), generatedAt.getMonth(), generatedAt.getDate()) - lastDay) / 864e5);
+  const stale = gap <= 10 ? ''
+    : ctx.demo ? `<div class="stale demo">가상 매장 예시라 자료가 ${dlabel(r.meta.last)}에서 끝납니다. 실제로 쓰실 때는 최근 달까지 올리면 <b>내일부터의 날짜별 예측</b>이 나옵니다.</div>`
+    : `<div class="stale">자료 마지막 날(${dlabel(r.meta.last)})이 <b>${gap}일 전</b>입니다. 아래는 ${dlabel(D.from)}부터의 예측입니다. <b>최근 달 자료를 올리면 실제 앞날을 예측합니다.</b></div>`;
+  const two = D.days.slice(0, 14);
+  const busy2 = two.filter((d) => d.level === '바쁨'), slow2 = two.filter((d) => d.level === '한산');
+  const biasNote = D.bt && D.bt.sumErr > 0.03 ? ` 최근 검증에서 실제보다 ${Math.round(D.bt.sumErr * 100)}% 높게 맞혔으니 <b>범위 아래쪽</b>에 가깝게 보세요.` : D.bt && D.bt.sumErr < -0.03 ? ` 최근 검증에서 실제보다 ${Math.round(-D.bt.sumErr * 100)}% 낮게 맞혔으니 범위 위쪽에 가깝게 보세요.` : '';
+  const prevM = M.length > 1 ? M[M.length - 2] : null;
+  const lastLine = prevM
+    ? `<b>${mlabel(lM.month)} 실매출 ${억(lM.sales)}</b>, ${mlabel(prevM.month)}보다 ${P0(lM.sales / prevM.sales - 1)}. 평일 하루 평균 ${만(prevM.weekdayAvg)} → ${만(lM.weekdayAvg)}원(${P0(lM.weekdayAvg / prevM.weekdayAvg - 1)}), 휴일 하루 평균 ${만(prevM.restAvg)} → ${만(lM.restAvg)}원(${P0(lM.restAvg / prevM.restAvg - 1)}).`
+    : `<b>${mlabel(lM.month)} 실매출 ${억(lM.sales)}</b>. 다음 달 자료를 올리면 비교가 나옵니다.`;
+  const ownerHtml = `
+  <section id="s-owner" class="owner">
+    <h2>점주 한 장 <small>이것만 보셔도 됩니다</small></h2>
+    ${stale}
+    <div class="o-card">
+      <h3>앞으로 2주 예상 매출 <small>${dlabel(two[0].date)}~${dlabel(two[13].date)}</small></h3>
+      <div class="days">${two.map(dayCell).join('')}</div>
+      <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 인력·재고를 주말 수준으로.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 홍보·정비에 쓰기 좋습니다.` : ''}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
+    </div>
+    <div class="o-card">
+      <h3>할 일 ${Math.min(3, acts.length)}가지</h3>
+      <ol class="todo">${acts.slice(0, 3).map((a) => `<li>${a}</li>`).join('')}</ol>
+    </div>
+    <div class="o-card">
+      <h3>지난달 한 줄</h3>
+      <p>${lastLine}</p>
+    </div>
+  </section>`;
+
   const gen = `${generatedAt.getFullYear()}-${String(generatedAt.getMonth() + 1).padStart(2, '0')}-${String(generatedAt.getDate()).padStart(2, '0')}`;
 
   return `
@@ -227,17 +271,19 @@ export function renderReport(r, ctx) {
   <header class="rp-head">
     <div class="rp-kicker">클과장 매출 리포트</div>
     <h1>${esc(store.name || '내 매장')} 매출 분석 · ${range} 예측</h1>
+    <div class="rp-period">자료 <b>${dlabel(r.meta.first)}~${dlabel(r.meta.last)}</b> (${r.meta.nDays}일) · 예측 <b>${dlabel(D.from)}부터</b> 4주 날짜별, ${range} 월별</div>
     <div class="rp-meta">${gen} 작성 · ${esc(store.id || '')}${store.industry ? ` · ${esc(store.industry)}` : ''} · ${fileInfo.length ? `파일 ${fileInfo.length}개` : '가상 자료'}${checks.length ? ` · 검산 ${checks.filter((c) => c.ok).length}/${checks.length} 일치` : ''}</div>
   </header>
 
-  <nav class="rp-toc">${['핵심 요약', '1부 지난 매출', '2부 예측', '실행 제안', '한계', '확인하지 못한 것', '부록'].map((t, i) => `<a href="#s${i}">${t}</a>`).join('')}</nav>
+  <nav class="rp-toc">${[['s-owner', '점주 한 장'], ['s0', '핵심 요약'], ['s1', '1부 지난 매출'], ['s2', '2부 예측'], ['s-d4', '4주 날짜별'], ['s3', '실행 제안'], ['s4', '한계'], ['s5', '확인하지 못한 것'], ['s6', '부록']].map(([id, t]) => `<a href="#${id}">${t}</a>`).join('')}</nav>
+  ${ownerHtml}
 
   <section id="s0" class="rp-summary">
     <h2>핵심 요약</h2>
     <ul class="kpis">
       <li><span>${range} 예측(기준)</span><b>${억(F.totals.기준)}</b><small>보수 ${억(F.totals.보수)} ~ 낙관 ${억(F.totals.낙관)}</small></li>
       <li><span>지난 ${M.length}개월 실매출</span><b>${억(F.pastTotal)}</b><small>${M.length > 1 ? `${mlabel(fM.month)}→${mlabel(lM.month)} ${P0(lM.sales / fM.sales - 1)}` : ''}</small></li>
-      <li><span>휴일 매출 배수</span><b>${배(holX).replace('×', '×')}</b><small>평일 대비 · 설명력 R² ${core.r2.toFixed(2)}</small></li>
+      <li><span>휴일 매출 배수</span><b>${배(holX).replace('×', '×')}</b><small>평일 대비 · 설명력 ${Math.round(core.r2 * 100)}%</small></li>
     </ul>
     <ol class="sum">${[sum1, sum2, sum3, sum4, sum5].filter(Boolean).map((s) => `<li>${s}</li>`).join('')}</ol>
     <p class="note">${scope}</p>
@@ -261,17 +307,26 @@ export function renderReport(r, ctx) {
 
   <section id="s2">
     <h2>2부. 예측</h2>
-    <p>일별 실매출 ${core.n}일치에 회귀분석을 적용했습니다. 매출은 배수로 움직이므로 로그를 취해 추정했고, 변수 ${md.coreNames.length}개(${md.coreNames.join('·')})로 일매출 변동의 <b>${Math.round(core.r2 * 100)}%</b>(R² ${core.r2.toFixed(3)}, 수정 R² ${core.adjR2.toFixed(3)})를 설명합니다.</p>
-    <p class="eq">${eq}</p>
-    ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], coefRows)}
-    <p>점주용으로 줄이면: <b>휴일은 평일의 ${holX.toFixed(1)}배${vac ? `, 방학은 ${P0(vacX - 1)}` : ''}, 매달 ${P(trM)}</b>.</p>
-    <p>${btText}</p>
+    <p>쉬는 날(토·일·공휴일)${vac ? '·방학' : ''}·추세 ${md.coreNames.length}가지로 하루 매출이 오르내리는 것의 <b>${Math.round(core.r2 * 100)}%</b>를 설명합니다. 점주용으로 줄이면: <b>휴일은 평일의 ${holX.toFixed(1)}배${vac ? `, 방학은 ${P0(vacX - 1)}` : ''}, 매달 ${P(trM)}</b>.</p>
+    <p>${btPlain}</p>
+    <details class="stat"><summary>통계 자세히 보기 — 회귀식·계수·신뢰구간</summary>
+      <p>일별 실매출 ${core.n}일치에 회귀분석을 적용했습니다. 매출은 배수로 움직이므로 로그를 취해 추정했고, 변수 ${md.coreNames.length}개(${md.coreNames.join('·')})로 R² ${core.r2.toFixed(3)}(수정 R² ${core.adjR2.toFixed(3)})입니다.</p>
+      <p class="eq">${eq}</p>
+      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], coefRows)}
+      <p>${btText}</p>
+      <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</p>
+    </details>
+
+    <h3 id="s-d4">앞으로 4주 날짜별 예측 <small>${dlabel(D.from)}~${dlabel(D.to)}</small></h3>
+    <p>${D.model === '세부' ? '토·일·금·공휴일을 따로 보는 세부 모델' : '휴일·방학·추세 모델'}로 계산했습니다(2주 검증에서 더 잘 맞힌 모델${D.bt ? `, 하루 평균 ${(D.bt.mape * 100).toFixed(0)}% 차이` : ''}). 근무표·발주에 쓰세요. 칸 아래 작은 숫자는 하루 매출이 대략 10번 중 8번 들어오는 범위입니다.</p>
+    <div class="days d28">${D.days.map(dayCell).join('')}</div>
+    ${table(['주', '기간', '예상 합계(만 원)', '범위(대략)', '바쁜 날'], D.weeks.map((w, i) => [`${i + 1}주차`, `${dlabel(w.from)}~${dlabel(w.to)}`, 만(w.기준), `${만(w.lo)}~${만(w.hi)}`, `${w.busy}일`]))}
+
     <h3>예측 가정</h3>
     <ul>
       <li>기준점은 ${dlabel(r.meta.last)} 매출 수준입니다. 추세(월 ${P(trM)})는 시나리오별로 다르게 이어집니다: <b>보수</b> 그대로 지속, <b>기준</b> 절반, <b>낙관</b> 마지막 수준에서 멈춤.</li>
       <li>반영한 평일 공휴일: ${fHol.length ? fHol.map((h) => `${dlabelW(h.date)} ${esc(h.name)}`).join(', ') : '없음'}.</li>
       <li>방학: ${esc(vacs)}.</li>
-      <li>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</li>
     </ul>
     <h3>월별 예측</h3>
     ${bars(fm.map((f) => ({ label: mlabel(f.month), value: f.기준, lo: f.보수, hi: f.낙관 })), { note: '기준 시나리오(막대)와 보수~낙관 범위(선), 백만 원' })}

@@ -157,7 +157,65 @@ details summary h2 { display: inline; }
 .checks li.bad { color: var(--warn); }
 .notes li { color: var(--warn); }
 
+/* 자료 올리기: 달별로 쌓인 자료 */
+.months { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.mon { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: #fff; font-size: 13px; }
+.mon b { color: var(--navy); margin-right: 6px; }
+.mon small { color: var(--muted); }
+.mon span { display: flex; gap: 4px; margin-top: 4px; }
+.mon i { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 99px; background: #f1f3f8; color: #b3b8c4; }
+.mon i.on { background: #e7f5ee; color: var(--ok); font-weight: 700; }
+.month-ask { border: 2px solid var(--orange); background: var(--hl); border-radius: 12px; padding: 14px 16px; margin: 12px 0; }
+.month-ask p { margin: 6px 0; font-size: 14px; }
+.month-ask .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.month-ask select { font: inherit; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.guide { margin: 6px 0 12px; font-size: 14px; }
+.guide summary { cursor: pointer; color: var(--blue); font-weight: 600; }
+.guide ol { padding-left: 20px; }
+
+/* 리포트: 점주 한 장 */
+.rp-period { margin-top: 6px; font-size: 14px; color: var(--ink2); }
+.owner { background: #f6f9ff; border: 1px solid #d9e4fb; border-radius: 14px; padding: 18px 18px 6px; margin: 18px 0 26px; }
+.owner > h2 { margin-top: 0; }
+.owner > h2 small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.o-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+.o-card h3 { margin: 0 0 10px; font-size: 16px; color: var(--navy); }
+.o-card h3 small { font-weight: 400; color: var(--muted); font-size: 13px; }
+.o-card .todo { margin: 0; padding-left: 20px; }
+.o-card .todo li { margin: 6px 0; }
+.o-card p { margin: 0; }
+.stale { background: #fdecec; color: #8a2c22; border-radius: 10px; padding: 10px 14px; font-size: 14px; margin-bottom: 12px; }
+.stale.demo { background: var(--soft); color: var(--ink2); }
+.days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 10px; }
+.day { border: 1px solid var(--line); border-radius: 10px; padding: 7px 8px; background: #fff; display: flex; flex-direction: column; gap: 1px; min-width: 0; position: relative; }
+.day .dd { font-size: 12px; color: var(--ink2); }
+.day .dd em { font-style: normal; font-weight: 700; }
+.day .hn { font-size: 10px; color: var(--orange); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.day b { font-size: 15px; color: var(--navy); }
+.day small { font-size: 10px; color: var(--muted); }
+.day i { position: absolute; top: 6px; right: 6px; font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); }
+.day.busy { background: #fff4e8; border-color: #f6c896; }
+.day.busy i { color: var(--orange); }
+.day.slow { background: #f3f6fb; }
+.day.slow i { color: var(--blue); }
+details.stat { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 14px; margin: 10px 0 16px; }
+details.stat summary { cursor: pointer; color: var(--ink2); font-weight: 600; font-size: 14px; }
+
 @media (max-width: 760px) {
+  .days { grid-template-columns: repeat(2, 1fr); }
+  .day i { position: static; order: 9; }
+  .owner { padding: 14px 12px 4px; margin-left: -6px; margin-right: -6px; }
+  /* 넓은 표 → 줄마다 카드 */
+  .rp-toc { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; top: 52px; }
+  .rp-toc a { white-space: nowrap; flex-shrink: 0; }
+  .report .tbl-wrap { overflow: visible; }
+  .report table, .report tbody, .report tr, .report td { display: block; width: 100%; }
+  .report thead { display: none; }
+  .report tr { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin-bottom: 8px; background: #fff; }
+  .report tr.hl { background: var(--soft); }
+  .report td { display: flex; justify-content: space-between; gap: 12px; border: 0 !important; padding: 3px 0 !important; text-align: right; }
+  .report td::before { content: attr(data-label); color: var(--muted); font-size: 12px; text-align: left; flex-shrink: 0; max-width: 55%; }
+  .report td:first-child { font-weight: 700; color: var(--navy); }
   .cards.two, .kpis, .post-form .grid2 { grid-template-columns: 1fr; }
   .rp-bar { flex-wrap: wrap; gap: 8px; }
   .flow-card { grid-template-columns: auto 1fr; gap: 12px 14px; padding: 16px; }

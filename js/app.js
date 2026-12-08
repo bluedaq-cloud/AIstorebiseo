@@ -8,6 +8,7 @@ import { renderReport } from './report.js';
 import { DEFAULT_VACATIONS } from './calendar.js';
 import { demoTables, DEMO_STORE } from './demo.js';
 import { buildHandoff, makeDraft, ACTION_OPTIONS, CHANNELS } from './marketing.js';
+import { mergeData, slimData, monthCoverage } from './store.js';
 
 // 테스트 계정 공통 비밀번호의 SHA-256 값 (원문은 저장소에 두지 않는다)
 const PW_HASH = '2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8';
@@ -88,13 +89,15 @@ $('#login-form').addEventListener('submit', async (e) => {
 $('#logout').addEventListener('click', () => { sessionStorage.removeItem(K.session); show('login'); });
 
 // ── 홈: 자료 · 설정 · 리포트 ─────────────────────────
-function loadData(id) { try { return JSON.parse(localStorage.getItem(K.data(id)) || 'null'); } catch { return null; } }
+// 자료는 달별로 쌓는다: 새 달은 더하고, 같은 달·같은 종류는 바꾼다 (store.js)
+function loadData(id) { try { return slimData(JSON.parse(localStorage.getItem(K.data(id)) || 'null')); } catch { return null; } }
 function saveData(id, d) {
   try { localStorage.setItem(K.data(id), JSON.stringify(d)); return true; }
   catch { toast('브라우저 저장 공간이 부족합니다. 이번 화면에서는 쓸 수 있지만 다음에 다시 올려야 합니다.', true); return false; }
 }
 
 let session = { tables: null, checks: [], fileInfo: [] };
+let pendingBatch = null;   // 몇 월 자료인지 물어보는 중인 파일들 (저장하지 않음)
 
 function openHome() {
   const u = current();
@@ -103,46 +106,108 @@ function openHome() {
   $('#store-info').innerHTML = `<b>${esc(u.name || '(매장명 없음)')}</b> · ${esc(u.industry || '업종 미입력')} · ${esc(u.address || '주소 미입력')}${u.check?.length ? ` <span class="tag warn">확인 필요: ${esc(u.check.join(', '))}</span>` : ''}`;
   const saved = loadData(u.id);
   session = saved || { tables: null, checks: [], fileInfo: [] };
+  pendingBatch = null;
   renderFiles();
   renderSettings(u);
   renderSvc2();
   show('home');
 }
 
+const ML = (m) => `${m.slice(2, 4)}년 ${+m.slice(5)}월`;
+const KSHORT = { daily: '일별', products: '상품', hourly: '시간대', channels: '채널' };
+
 function renderFiles() {
   const { tables, checks, fileInfo } = session;
   const box = $('#files');
-  if (!tables) { box.innerHTML = '<p class="muted">아직 올린 자료가 없습니다.</p>'; $('#request').disabled = true; return; }
-  const months = [...new Set(tables.daily.map((d) => d.date.slice(0, 7)))];
+  const ask = pendingBatch ? monthAskHtml() : '';
+  if (!tables || !tables.daily.length && !tables.products.length) {
+    box.innerHTML = ask + (pendingBatch ? '' : '<p class="muted">아직 올린 자료가 없습니다.</p>');
+    $('#request').disabled = true; wireMonthAsk(); return;
+  }
+  const cov = monthCoverage(session);
   const bad = checks.filter((c) => !c.ok);
-  box.innerHTML = `
+  box.innerHTML = `${ask}
+    <div class="months">${cov.map((c) => `<div class="mon"><b>${ML(c.month)}</b>${c.days ? `<small>${c.days}일</small>` : ''}<span>${['daily', 'products', 'hourly', 'channels'].map((k) => `<i class="${c.kinds.has(k) ? 'on' : ''}">${KSHORT[k]}</i>`).join('')}</span></div>`).join('')}</div>
     <div class="filestat">
-      <div><b>${tables.daily.length}</b>일치 일별 매출 <small>${months.map((m) => +m.slice(5) + '월').join(' · ')}</small></div>
+      <div><b>${tables.daily.length}</b>일치 일별 매출</div>
       <div><b>${new Set(tables.products.map((p) => p.product)).size}</b>개 상품</div>
       <div><b>${fileInfo.length}</b>개 파일</div>
       <div class="${bad.length ? 'warn' : 'ok'}">${checks.length ? `검산 <b>${checks.length - bad.length}/${checks.length}</b> 일치` : '검산 항목 없음'}</div>
     </div>
     <details ${bad.length ? 'open' : ''}><summary>파일별 결과 보기</summary>
-      <ul class="filelist">${fileInfo.map((f) => `<li><span class="tag ${f.note ? 'warn' : ''}">${KIND[f.kind] || f.kind}</span> ${esc(f.name)}${f.note ? ` — <em>${esc(f.note)}</em>` : ''}</li>`).join('')}</ul>
+      <ul class="filelist">${fileInfo.map((f) => `<li><span class="tag ${f.note ? 'warn' : ''}">${KIND[f.kind] || f.kind}</span> ${f.periods?.length ? `<small>${f.periods.map(ML).join('·')}</small> ` : ''}${esc(f.name)}${f.note ? ` — <em>${esc(f.note)}</em>` : ''}</li>`).join('')}</ul>
       ${bad.length ? `<p class="warn">확인 필요: ${bad.map((c) => esc(c.msg)).join(' / ')}</p>` : ''}
     </details>`;
   $('#request').disabled = tables.daily.length < 28;
-  if (tables.daily.length < 28) box.insertAdjacentHTML('beforeend', '<p class="warn">일별 매출이 28일 이상 있어야 리포트를 만들 수 있습니다.</p>');
+  if (tables.daily.length < 28) box.insertAdjacentHTML('beforeend', '<p class="warn">일별 매출이 28일 이상 있어야 리포트를 만들 수 있습니다. 지난 달 자료도 올려 주세요.</p>');
+  wireMonthAsk();
+}
+
+// 파일 이름에 '몇 월'이 없고 함께 올린 일별 자료로도 알 수 없을 때 — 한 번만 물어본다
+function monthAskHtml() {
+  const { res } = pendingBatch;
+  const known = monthCoverage(session).map((c) => c.month);
+  // POS 파일 이름 끝의 내려받은 날짜(_20260405)가 있으면 그 전달을 먼저 제안 — 월말 마감 뒤에 내려받기 때문
+  const dl = res.undated.map((f) => f.match(/(20\d\d)(\d\d)\d\d/)).find(Boolean);
+  const guess = dl ? new Date(Date.UTC(+dl[1], +dl[2] - 2, 1)).toISOString().slice(0, 7) : null;
+  const base = res.months.at(-1) || guess || known.at(-1) || new Date().toISOString().slice(0, 7);
+  const opts = new Set([...res.months, ...known]);
+  for (let i = -12; i <= 1; i++) { const [y, m] = base.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + i, 1)); opts.add(d.toISOString().slice(0, 7)); }
+  const list = [...opts].sort().reverse();
+  return `<div class="month-ask">
+    <b>이 파일들은 몇 월 자료인가요?</b>
+    <p>${pendingBatch.res.undated.map(esc).join(', ')}</p>
+    <p class="small muted">파일 이름에 달이 없어서 한 번만 여쭙니다. 일별 자료와 함께 한 달치씩 올리면 묻지 않습니다.</p>
+    <div class="row"><select id="ask-month">${list.map((m) => `<option value="${m}" ${m === base ? 'selected' : ''}>${ML(m)}</option>`).join('')}</select>
+    <button type="button" id="ask-ok">이 달로 올리기</button><button type="button" id="ask-cancel" class="ghost">취소</button></div>
+  </div>`;
+}
+function wireMonthAsk() {
+  if (!pendingBatch) return;
+  $('#ask-ok').addEventListener('click', async () => {
+    const month = $('#ask-month').value;
+    const res = await loadFiles(pendingBatch.files, { month, known: monthCoverage(session).map((c) => c.month) });
+    pendingBatch = null;
+    commitBatch(res);
+  });
+  $('#ask-cancel').addEventListener('click', () => { pendingBatch = null; renderFiles(); toast('올리기를 취소했습니다.'); });
+}
+
+function commitBatch(res) {
+  const before = new Map(monthCoverage(session).map((c) => [c.month, c.kinds]));
+  const incoming = monthCoverage({ tables: { daily: [], products: [], hourly: [], channels: [], ...res.tables } });
+  session = mergeData(session.tables ? session : null, res);
+  saveData(current().id, session);
+  renderFiles();
+  renderSvc2();
+  // 달마다 무엇이 새로 들어왔고 무엇이 바뀌었는지 한 줄로 — 같은 내용은 '26년 2월·3월·4월'처럼 묶는다
+  const kl = (ks) => [...ks].map((k) => KSHORT[k]).join('·');
+  const MLs = (ms) => ms.map((m, i) => (i && ms[i - 1].slice(0, 4) === m.slice(0, 4) ? `${+m.slice(5)}월` : ML(m))).join('·');
+  const groups = new Map();   // 문구 → [달]
+  const put = (key, m) => (groups.get(key) || groups.set(key, []).get(key)).push(m);
+  for (const { month, kinds } of incoming) {
+    const had = before.get(month);
+    if (!had) { put('|더했습니다', month); continue; }
+    const add = [...kinds].filter((k) => !had.has(k)), same = [...kinds].filter((k) => had.has(k));
+    if (add.length) put(`에 ${kl(add)}|더했습니다`, month);
+    if (same.length) put(` ${kl(same)}|새 파일로 바꿨습니다`, month);
+  }
+  const msg = [...groups].map(([key, ms]) => { const [mid, verb] = key.split('|'); return `${MLs(ms)}${mid} 자료를 ${verb}`; }).join(' · ');
+  toast(msg || '파일을 읽었습니다.');
 }
 
 async function handleFiles(list) {
+  if (!current()) return;   // 로그인한 점주만 자료를 쌓는다
   const files = [];
   for (const f of list) {
     if (!/\.(xlsx|csv)$/i.test(f.name)) { toast(`${f.name}: .xlsx 또는 .csv 파일만 읽습니다.`, true); continue; }
     files.push({ name: f.name, data: /\.csv$/i.test(f.name) ? await f.text() : await f.arrayBuffer() });
   }
   if (!files.length) return;
-  $('#files').innerHTML = '<p class="muted">읽는 중…</p>';
-  const res = await loadFiles(files);
-  session = res;
-  saveData(current().id, res);
-  renderFiles();
-  toast(`${files.length}개 파일을 읽었습니다.`);
+  $('#files').insertAdjacentHTML('afterbegin', '<p class="muted">읽는 중…</p>');
+  const res = await loadFiles(files, { known: monthCoverage(session).map((c) => c.month) });
+  if (res.undated.length) { pendingBatch = { files, res }; renderFiles(); $('#files').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  commitBatch(res);
 }
 
 const drop = $('#drop');
@@ -152,7 +217,7 @@ drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove
 $('#file-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 $('#clear-data').addEventListener('click', () => {
   if (!confirm('이 브라우저에 저장된 매출 자료를 지울까요? (가입 정보는 남습니다)')) return;
-  localStorage.removeItem(K.data(current().id)); session = { tables: null, checks: [], fileInfo: [] }; renderFiles();
+  localStorage.removeItem(K.data(current().id)); session = { tables: null, checks: [], fileInfo: [] }; pendingBatch = null; renderFiles();
 });
 
 // 설정: 방학·공휴일
@@ -185,7 +250,7 @@ $('#settings-form').addEventListener('submit', (e) => {
 function openReport(tables, store, checks, fileInfo, settings, { demo = false } = {}) {
   const res = analyze(tables, settings);
   if (res.error) { toast(res.error, true); return null; }
-  $('#report-slot').innerHTML = renderReport(res, { store, checks, fileInfo });
+  $('#report-slot').innerHTML = renderReport(res, { store, checks, fileInfo, demo });
   $('#to-mkt').hidden = demo || !current();
   show('report');
   return res;
@@ -302,6 +367,7 @@ function mountMkt(box, ctx) {
   for (const r of box.querySelectorAll(`input[name=op-${ctx.key}]`)) r.addEventListener('change', () => {
     st.op = h.ops.find((o) => o.key === r.value); st.variant = 0;
     box.querySelectorAll('.op').forEach((el) => el.classList.toggle('sel', el.contains(r)));
+    form.elements.benefit.value = ''; form.elements.desc.value = '';   // 다른 기회의 혜택이 남지 않게
     fillOp(box, form, st.op); slot.innerHTML = '';
   });
   form.elements.holiday.addEventListener('change', (e) => {

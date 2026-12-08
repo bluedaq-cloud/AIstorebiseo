@@ -249,6 +249,29 @@ export function analyze(tables, settings = {}) {
   const lowMonth = [...coreF].sort((a, b) => a.기준 - b.기준)[0];
   const highMonth = [...coreF].sort((a, b) => b.기준 - a.기준)[0];
 
+  // 앞으로 4주 날짜별 예측 (근무표·발주용)
+  // 모델: 2주 검증에서 더 잘 맞힌 쪽(세부 모델은 토·일·금·공휴일을 따로 봄). 추세는 '기준' 시나리오처럼 절반만 잇는다.
+  // 범위: 하루 매출이 이 안에 들어올 가능성이 대략 80%인 폭 (모델 잔차 기준).
+  const useDet = !!(detail && detBT && coreBT && detBT.mape < coreBT.mape);
+  const dm = useDet ? detail : core;
+  const dRow = useDet ? (d, t) => detRow(d, t, true) : (d, t) => coreRow(d, t);
+  const sig = Math.sqrt(dm.sse / dm.df), Z80 = 1.2816;
+  const ahead = [];
+  for (let i = 1; i <= 28; i++) {
+    const date = addDays(last, i);
+    const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date), hol: cal.holiday(date) };
+    const p = dm.predict(dRow(d, tLast + 0.5 * (trendOf(date) - tLast)));
+    ahead.push({ ...d, 기준: Math.exp(p + sig * sig / 2), lo: Math.exp(p - Z80 * sig), hi: Math.exp(p + Z80 * sig) });
+  }
+  // 바쁨·한산: 4주 가운데 값(보통 평일 수준)보다 1.3배 이상이면 바쁨, 0.9배 이하면 한산
+  const med = [...ahead].sort((a, b) => a.기준 - b.기준)[14].기준;
+  ahead.forEach((d) => { d.level = d.기준 >= med * 1.3 ? '바쁨' : d.기준 <= med * 0.9 ? '한산' : '보통'; });
+  const weeks = [0, 1, 2, 3].map((w) => {
+    const ds = ahead.slice(w * 7, w * 7 + 7);
+    return { from: ds[0].date, to: ds[6].date, 기준: sum(ds, (d) => d.기준), lo: sum(ds, (d) => d.lo), hi: sum(ds, (d) => d.hi), busy: ds.filter((d) => d.level === '바쁨').length };
+  });
+  const daily4 = { model: useDet ? '세부' : '핵심', bt: useDet ? detBT : coreBT, days: ahead, weeks, from: ahead[0].date, to: ahead[27].date };
+
   return {
     meta: { first, last, nDays: days.length, months: months.map((m) => m.month), zones: products?.zones.map((z) => z.zone) || [],
       hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
@@ -256,6 +279,6 @@ export function analyze(tables, settings = {}) {
     hourly, products, channels,
     model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac },
     forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
-      peaks, vacStarts, lowMonth, highMonth },
+      peaks, vacStarts, lowMonth, highMonth, daily4 },
   };
 }

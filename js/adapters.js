@@ -130,15 +130,17 @@ function parseDaily(rows, file, out, checks) {
   if (h < 0) throw new Error('일별 파일에서 날짜·매출 열을 찾지 못했습니다');
   const c = colMap(rows[h]);
   let n = 0;
+  const months = new Set();
   for (const r of rows.slice(h + 1)) {
     if (isTotalRow(r)) continue;
     const d = parseDate(r[c.date]);
     if (!d) continue;
     out.daily.push({ date: d, sales: num(r[c.sales]), orders: c.orders !== undefined ? num(r[c.orders]) : 0 });
+    months.add(d.slice(0, 7));
     n++;
   }
   checkTotal(rows, h, c.sales, '실매출', file, checks);
-  return { rowsRead: n };
+  return { rowsRead: n, periods: [...months].sort() };
 }
 
 function parseSummary(rows, file, kind, out, checks) {
@@ -161,7 +163,7 @@ function parseSummary(rows, file, kind, out, checks) {
   checkTotal(rows, h, c.sales, '실매출', file, checks);
   out.summaries.push({ kind, period, total, file });
   if (kind === 'hourlySummary') out._hourlySummary.push({ period, rows: hourly });
-  return { period };
+  return { period, periods: period ? [period] : [] };
 }
 
 function parseProducts(rows, file, hint, out, checks) {
@@ -179,7 +181,7 @@ function parseProducts(rows, file, hint, out, checks) {
     n++;
   }
   checkTotal(rows, h, c.amount, '실 판매금액', file, checks);
-  out._pending.push({ hint, list, target: 'products' });
+  out._pending.push({ hint, list, target: 'products', file });
   return { rowsRead: n };
 }
 
@@ -214,7 +216,7 @@ function parseHourlyProducts(rows, file, hint, out, checks) {
     const bad = hourCols.filter((hc, i) => Math.abs(byHour[i] - num(totalRow[hc.a])) > 1);
     checks.push({ file, ok: bad.length === 0, msg: bad.length === 0 ? '시간대별 총 합계 일치' : `시간대 ${bad.map((b) => b.hour + '시').join(', ')} 총 합계 불일치` });
   }
-  out._pending.push({ hint, list, target: 'hourlyProducts' });
+  out._pending.push({ hint, list, target: 'hourlyProducts', file });
   return { rowsRead: list.length };
 }
 
@@ -238,11 +240,15 @@ function parseChannels(rows, file, out, checks) {
     const ok = Math.abs(sum - tot) <= 1;
     checks.push({ file, ok, msg: ok ? '채널별 실매출 합계 일치' : `채널 '전체' 줄 합 ${sum.toLocaleString()} ≠ 합계 줄 ${tot.toLocaleString()}` });
   }
-  return { period };
+  return { period, periods: period ? [period] : [] };
 }
 
 // 여러 파일을 읽어 표준 표로 만든다. files: [{ name, data:ArrayBuffer|string }]
-export async function loadFiles(files) {
+// opts.month('YYYY-MM'): 파일 이름에 'N월'이 없는 상품·시간별 상품 파일을 이 달로 본다 (점주가 고른 달).
+// opts.known: 이미 저장된 달 목록 — 'N월'만 있고 연도를 알 수 없을 때 쓴다.
+// 돌려주는 것: { tables, checks, fileInfo, undated:[파일 이름], months:[이번에 올린 달] }
+// 시간별 상품 원자료(행이 매우 많음)는 시간대 합계로만 남긴다 — 분석에 쓰는 것은 합계뿐이다.
+export async function loadFiles(files, opts = {}) {
   const out = { daily: [], products: [], hourly: [], hourlyProducts: [], channels: [],
     summaries: [], _pending: [], _hourlySummary: [], _channels: [] };
   const checks = [];
@@ -280,19 +286,30 @@ export async function loadFiles(files) {
   for (const d of out.daily) byDate.set(d.date, d);
   out.daily = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
-  // 날짜가 없는 파일(상품·시간별 상품)의 기간 정하기: 파일 이름 'N월' + 일별 자료의 연도
-  const months = [...new Set(out.daily.map((d) => d.date.slice(0, 7)).concat(out.summaries.map((s) => s.period).filter(Boolean)))];
+  // 날짜가 없는 파일(상품·시간별 상품)의 기간 정하기:
+  // ① 파일 이름 'N월' + 일별 자료의 연도 ② 점주가 고른 달 ③ 이번에 올린 날짜 있는 자료가 한 달뿐이면 그 달
+  const months = [...new Set(out.daily.map((d) => d.date.slice(0, 7)).concat(out.summaries.map((s) => s.period).filter(Boolean)))].sort();
   const resolve = (hint) => {
-    if (!hint.month) return null;
+    if (!hint.month) return opts.month || (months.length === 1 ? months[0] : null);
     const mm = String(hint.month).padStart(2, '0');
     const known = months.filter((m) => m.endsWith('-' + mm)).sort();
     if (known.length) return known[known.length - 1];
     if (hint.dlYear) return `${hint.dlMonth && hint.month > hint.dlMonth ? hint.dlYear - 1 : hint.dlYear}-${mm}`;
-    return null;
+    // 이미 쌓아 둔 달 중 같은 'N월' → 없으면 오늘 기준 가장 가까운 지난 N월
+    const stored = (opts.known || []).filter((m) => m.endsWith('-' + mm)).sort();
+    if (stored.length) return stored[stored.length - 1];
+    const now = opts.today ? new Date(opts.today) : new Date();
+    const y = now.getFullYear(), cm = now.getMonth() + 1;
+    return `${hint.month > cm ? y - 1 : y}-${mm}`;
   };
+  const undated = [];
   for (const p of out._pending) {
     const period = resolve(p.hint) || '기간 미상';
-    if (period === '기간 미상') checks.push({ file: p.target, ok: false, msg: '파일 이름에서 몇 월 자료인지 알 수 없습니다 (확인 필요)' });
+    const fi = fileInfo.find((f) => f.name === p.file);
+    if (period === '기간 미상') {
+      undated.push(p.file);
+      checks.push({ file: p.file, ok: false, msg: '몇 월 자료인지 알 수 없습니다 (확인 필요)' });
+    } else if (fi) fi.periods = [period];
     for (const x of p.list) { x.period = period; out[p.target].push(x); }
   }
   out.channels = out._channels;
@@ -304,10 +321,11 @@ export async function loadFiles(files) {
     const v = hp.get(k) || { period: x.period, hour: x.hour, qty: 0, amount: 0 };
     v.qty += x.qty; v.amount += x.amount; hp.set(k, v);
   }
+  for (const v of hp.values()) v.src = 'hp';
   const hpPeriods = new Set(out.hourlyProducts.map((x) => x.period));
   out.hourly = [...hp.values()];
   for (const s of out._hourlySummary) {
-    if (s.period && !hpPeriods.has(s.period)) for (const r of s.rows) out.hourly.push({ period: s.period, ...r });
+    if (s.period && !hpPeriods.has(s.period)) for (const r of s.rows) out.hourly.push({ period: s.period, ...r, src: 'sum' });
   }
   out.hourly.sort((a, b) => a.period.localeCompare(b.period) || a.hour - b.hour);
 
@@ -320,6 +338,13 @@ export async function loadFiles(files) {
     checks.push({ file: s.file, ok, msg: ok ? `${s.period} 일별 합계와 일치` : `${s.period} 일별 합 ${dsum.toLocaleString()} ≠ 이 파일 ${s.total.toLocaleString()}` });
   }
 
+  // 검산 결과에 그 파일의 종류·달을 붙인다 (달별로 쌓을 때 같은 달·같은 종류의 옛 결과를 지우려고)
+  for (const c of checks) {
+    const fi = fileInfo.find((f) => f.name === c.file);
+    c.kind = fi?.kind; c.periods = fi?.periods || [];
+  }
+  const allMonths = [...new Set([...months, ...out.products.map((p) => p.period), ...out.channels.map((c) => c.period)].filter((m) => /^\d{4}-\d{2}$/.test(m || '')))].sort();
   delete out._pending; delete out._hourlySummary; delete out._channels;
-  return { tables: out, checks, fileInfo };
+  delete out.hourlyProducts; delete out.summaries;
+  return { tables: out, checks, fileInfo, undated, months: allMonths };
 }
