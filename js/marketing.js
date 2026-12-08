@@ -242,7 +242,7 @@ export function makeDraft(op, input, ctx) {
   const today = new Date().toISOString().slice(0, 10);
   if (!input.from || !input.to) notes.push('기간을 다 적지 않았습니다. 언제부터 언제까지인지 정해 주세요.');
   if (input.from && input.to && input.from > input.to) notes.push(`기간이 거꾸로입니다(${input.from} ~ ${input.to}). 시작일과 끝일을 확인해 주세요.`);
-  if (input.to && input.to < today) notes.push(`기간(${input.to}까지)이 오늘(${today})보다 앞입니다. 리포트 예측 기간 기준으로 채운 값이라면 실제 날짜로 바꿔 주세요.`);
+  if (input.to && input.to < today && !ctx.demo) notes.push(`기간(${input.to}까지)이 오늘(${today})보다 앞입니다. 리포트 예측 기간 기준으로 채운 값이라면 실제 날짜로 바꿔 주세요.`);
   if (op.type === 'slow' && input.from && input.to && input.from <= input.to) {
     const cal = makeCalendar(ctx.settings || {});
     const hol = cal.holidaysBetween(input.from, input.to).filter((h) => { const w = dow(h.date); return w >= 1 && w <= 5; });

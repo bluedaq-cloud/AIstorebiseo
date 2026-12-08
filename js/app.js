@@ -216,7 +216,9 @@ $('#back').addEventListener('click', () => (current() ? openHome() : show('login
 $('#print').addEventListener('click', () => window.print());
 
 // ── 서비스 2: AI 마케팅·홍보 ─────────────────────────
-let mkt = { op: null, variant: 0 };
+// 로그인한 매장(입력·초안을 저장)과 가상 매장 미리 보기(저장 안 함)가 같은 화면 코드를 쓴다.
+const DEMO_MKT_STORE = { id: 'demo', name: '가상 복합매장', industry: '카페·외식', address: '가상시 가상구' };
+const DEMO_MKT_SAMPLE = { what: '아메리카노', benefit: '1+1', action: 'kiosk', channel: 'naver', tone: 'friendly' };
 
 function renderSvc2() {
   const u = current();
@@ -241,20 +243,29 @@ function renderSvc2() {
   }
   s2.textContent = '열림'; s2.className = 'tag ok';
   box.classList.remove('locked');
-  const saved = loadJSON(K.post(u.id));
-  mkt = { op: h.ops.find((o) => o.key === saved?.op) || h.ops[0], variant: 0 };
+  mountMkt(box, {
+    key: 'home', handoff: h, store: u, settings: u.settings, saved: loadJSON(K.post(u.id)),
+    save: (d) => localStorage.setItem(K.post(u.id), JSON.stringify(d)),
+    intro: `<p>${h.createdAt.slice(5, 10).replace('-', '/')} 리포트에서 넘겨받은 <b>홍보 기회 ${h.ops.length}가지</b>입니다. 하나를 고르고 알릴 내용을 적으면 클과장이 게시글 초안을 씁니다. <b>게시는 점주님이 직접</b> 합니다.</p>`,
+  });
+}
+
+function mountMkt(box, ctx) {
+  const h = ctx.handoff;
+  const saved = ctx.saved;
+  const st = { op: h.ops.find((o) => o.key === saved?.op) || h.ops[0], variant: 0 };
   const opt = (list, sel) => list.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
   box.innerHTML = `
-    <p>${h.createdAt.slice(5, 10).replace('-', '/')} 리포트에서 넘겨받은 <b>홍보 기회 ${h.ops.length}가지</b>입니다. 하나를 고르고 알릴 내용을 적으면 클과장이 게시글 초안을 씁니다. <b>게시는 점주님이 직접</b> 합니다.</p>
+    ${ctx.intro || ''}
     <div class="ops">${h.ops.map((o) => `
-      <label class="op ${o.key === mkt.op.key ? 'sel' : ''}">
-        <input type="radio" name="op" value="${o.key}" ${o.key === mkt.op.key ? 'checked' : ''}>
+      <label class="op ${o.key === st.op.key ? 'sel' : ''}">
+        <input type="radio" name="op-${ctx.key}" value="${o.key}" ${o.key === st.op.key ? 'checked' : ''}>
         <span class="op-tag">${esc(o.tag)}</span>
         <b>${esc(o.title)}</b>
         <ul>${o.why.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>
       </label>`).join('')}</div>
-    <form id="post-form" class="post-form">
-      <label id="hol-row" hidden>어느 휴일을 알릴까요? <select name="holiday"></select></label>
+    <form class="post-form">
+      <label class="hol-row" hidden>어느 휴일을 알릴까요? <select name="holiday"></select></label>
       <div class="grid2">
         <label>알릴 메뉴·행사 <em class="req">필수</em><input name="what" required></label>
         <label>혜택 <small>없으면 비워 두세요</small><input name="benefit" placeholder="예: 1+1, 20% 할인, 사이즈업"></label>
@@ -269,53 +280,53 @@ function renderSvc2() {
       <button type="submit">홍보글 초안 만들기</button>
       <p class="muted small">숫자·날짜·가격은 여기 적은 내용과 리포트에서만 가져옵니다. 매출 숫자는 손님이 보는 글에 넣지 않습니다.</p>
     </form>
-    <div id="draft"></div>`;
+    <div class="draft-slot"></div>`;
 
-  const form = $('#post-form');
-  fillOp(form, mkt.op);
-  if (saved && saved.op === mkt.op.key) {
+  const form = box.querySelector('.post-form');
+  const slot = box.querySelector('.draft-slot');
+  const make = (again, scroll = true) => {
+    const input = Object.fromEntries(['what', 'benefit', 'from', 'to', 'hours', 'action', 'channel', 'tone', 'desc', 'holiday'].map((k) => [k, String(form.elements[k]?.value ?? '')]));
+    if (!input.what.trim()) { toast('알릴 메뉴·행사를 적어 주세요.', true); form.elements.what.focus(); return; }
+    st.variant = again ? st.variant + 1 : 0;
+    const d = makeDraft(st.op, input, { store: ctx.store, peakHour: h.peakHour, settings: ctx.settings, variant: st.variant, demo: !!ctx.demo });
+    ctx.save?.(d);
+    showDraft(slot, d, () => make(true));
+    if (scroll) slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  fillOp(box, form, st.op);
+  if (saved && saved.op === st.op.key) {
     for (const [k, v] of Object.entries(saved.input || {})) if (form.elements[k] && v != null) form.elements[k].value = v;
-    showDraft(saved);
+    showDraft(slot, saved, () => make(true));
   }
-  for (const r of box.querySelectorAll('input[name=op]')) r.addEventListener('change', () => {
-    mkt.op = h.ops.find((o) => o.key === r.value); mkt.variant = 0;
+  for (const r of box.querySelectorAll(`input[name=op-${ctx.key}]`)) r.addEventListener('change', () => {
+    st.op = h.ops.find((o) => o.key === r.value); st.variant = 0;
     box.querySelectorAll('.op').forEach((el) => el.classList.toggle('sel', el.contains(r)));
-    fillOp(form, mkt.op); $('#draft').innerHTML = '';
+    fillOp(box, form, st.op); slot.innerHTML = '';
   });
   form.elements.holiday.addEventListener('change', (e) => {
     const d = e.target.value; const [y, m, dd] = d.split('-').map(Number);
-    const back = new Date(Date.UTC(y, m - 1, dd - 7)).toISOString().slice(0, 10);
-    form.elements.from.value = back; form.elements.to.value = d;
+    form.elements.from.value = new Date(Date.UTC(y, m - 1, dd - 7)).toISOString().slice(0, 10);
+    form.elements.to.value = d;
   });
-  form.addEventListener('submit', (e) => { e.preventDefault(); draft(false); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); make(false); });
+  return { form, make };
 }
 
-function fillOp(form, op) {
+function fillOp(box, form, op) {
   form.elements.what.value = op.what || '';
   form.elements.what.placeholder = op.hint || '';
   form.elements.hours.value = op.hours || '';
   form.elements.from.value = op.from || '';
   form.elements.to.value = op.to || '';
-  const hol = $('#hol-row');
-  hol.hidden = !op.holidays;
+  box.querySelector('.hol-row').hidden = !op.holidays;
   form.elements.holiday.innerHTML = (op.holidays || []).map((x) => `<option value="${x.date}" ${x.date === op.holiday?.date ? 'selected' : ''}>${+x.date.slice(5, 7)}/${+x.date.slice(8)} ${esc(x.name)}</option>`).join('');
 }
 
-function draft(again) {
-  const u = current(); const h = loadJSON(K.handoff(u.id)); const form = $('#post-form');
-  const input = Object.fromEntries(['what', 'benefit', 'from', 'to', 'hours', 'action', 'channel', 'tone', 'desc', 'holiday'].map((k) => [k, String(form.elements[k]?.value ?? '')]));
-  if (!input.what.trim()) { toast('알릴 메뉴·행사를 적어 주세요.', true); form.elements.what.focus(); return; }
-  mkt.variant = again ? mkt.variant + 1 : 0;
-  const d = makeDraft(mkt.op, input, { store: u, peakHour: h.peakHour, settings: u.settings, variant: mkt.variant });
-  localStorage.setItem(K.post(u.id), JSON.stringify(d));
-  showDraft(d);
-  $('#draft').scrollIntoView({ behavior: 'smooth', block: 'start' });
-}
-
-function showDraft(d) {
+function showDraft(slot, d, regen) {
   const li = (a) => a.map((x) => `<li>${esc(x)}</li>`).join('');
   const full = `${d.title}\n\n${d.body}\n\n${d.tags.join(' ')}`;
-  $('#draft').innerHTML = `
+  slot.innerHTML = `
     <div class="draft">
       <div class="draft-head"><h3>게시글 초안</h3><span class="tag">${esc(d.channel.label)}</span><span class="muted small">${d.body.length}자 · 해시태그 ${d.tags.length}개</span></div>
       <div class="post-preview">
@@ -324,9 +335,9 @@ function showDraft(d) {
         <div class="pp-tags">${esc(d.tags.join(' '))}</div>
       </div>
       <div class="btns">
-        <button type="button" data-copy="full">본문 복사</button>
-        <button type="button" data-copy="short" class="secondary">짧은 버전 복사</button>
-        <button type="button" id="regen" class="ghost">다른 문장으로</button>
+        <button type="button" data-act="copy-full">본문 복사</button>
+        <button type="button" data-act="copy-short" class="secondary">짧은 버전 복사</button>
+        <button type="button" data-act="regen" class="ghost">다른 문장으로</button>
       </div>
       <h4>짧은 버전 <small>카카오톡·인스타 첫 줄용</small></h4>
       <p class="short">${esc(d.short)}</p>
@@ -344,10 +355,27 @@ function showDraft(d) {
     try { await navigator.clipboard.writeText(text); toast('복사했습니다.'); }
     catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); toast('복사했습니다.'); }
   };
-  $('#draft [data-copy=full]').addEventListener('click', () => copy(full));
-  $('#draft [data-copy=short]').addEventListener('click', () => copy(d.short));
-  $('#regen').addEventListener('click', () => draft(true));
+  slot.querySelector('[data-act=copy-full]').addEventListener('click', () => copy(full));
+  slot.querySelector('[data-act=copy-short]').addEventListener('click', () => copy(d.short));
+  slot.querySelector('[data-act=regen]').addEventListener('click', regen);
 }
+
+// 가상 매장으로 서비스 2 미리 보기 — 로그인 없이, 아무것도 저장하지 않는다
+function openMktDemo() {
+  const r = analyze(demoTables(), {});
+  if (r.error) { toast(r.error, true); return; }
+  const h = buildHandoff(r);
+  const m = mountMkt($('#mkt-demo-slot'), {
+    key: 'demo', handoff: h, store: DEMO_MKT_STORE, settings: {}, demo: true,
+    intro: `<p class="demo-note">가상 매장 <b>${esc(DEMO_MKT_STORE.name)}</b>의 2026년 2~4월 <b>가상 매출</b>로 만든 리포트에서 넘겨받은 홍보 기회 ${h.ops.length}가지입니다. 날짜는 예시입니다. 홍보 기회와 아래 칸을 바꿔 가며 초안을 만들어 보세요. <b>이 화면의 입력은 저장하지 않습니다.</b></p>`,
+  });
+  for (const [k, v] of Object.entries(DEMO_MKT_SAMPLE)) m.form.elements[k].value = v;
+  m.make(false, false);
+  show('mktdemo');
+}
+
+$('#demo-mkt').addEventListener('click', openMktDemo);
+$('#mkt-back').addEventListener('click', () => (current() ? openHome() : show('login')));
 
 // 시작
 if (current()) openHome(); else show('login');
