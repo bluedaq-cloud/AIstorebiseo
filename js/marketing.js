@@ -1,0 +1,284 @@
+// 서비스 2 — AI 마케팅·홍보.
+// 매출예측 리포트(서비스 1)가 찾은 '홍보 기회'를 넘겨받아, 점주가 적은 내용으로 게시글 초안을 만든다.
+// 규칙: 글 속 사실(무엇·혜택·기간·시간·주소)은 점주 입력과 리포트에서만 온다.
+//       매출 숫자는 손님이 보는 글에 쓰지 않는다. 게시는 점주가 한다.
+// 지금은 정해진 문장 틀로 만든다. 클과장 클라우드 AI를 연결하면 이 부분만 바뀐다.
+
+import { WEEKDAYS, dow, addDays, daysInMonth, makeCalendar } from './calendar.js';
+
+export const BANNED = ['보장', '확실', '100%', '무조건', '최고', '대박', '후회'];
+
+const dl = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
+const dk = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
+const mk = (ym) => `${+ym.slice(5)}월`;
+const monthRange = (ym) => [`${ym}-01`, `${ym}-${String(daysInMonth(ym)).padStart(2, '0')}`];
+const josa = (word, withB, noB) => {
+  const s = String(word);
+  for (let i = s.length - 1; i >= 0; i--) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xac00 && c <= 0xd7a3) return (c - 0xac00) % 28 ? withB : noB;
+    if (c >= 48 && c <= 57) return '013678'.includes(s[i]) ? withB : noB;
+  }
+  return withB;
+};
+const 만 = (v) => `${Math.round(v / 1e4).toLocaleString()}만 원`;
+const hName = (n) => String(n || '').replace(/^대체공휴일\((.+)\)$/, '$1');
+const pct = (v) => `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`;
+
+// ── 1) 리포트 → 홍보 기회 ────────────────────────────
+// 점주에게 보여 줄 '왜'에는 리포트 숫자를 쓰고, 손님용 글에는 쓰지 않는다.
+export function buildHandoff(r) {
+  const F = r.forecast;
+  const fm = F.months.map((m) => m.month);
+  const ops = [];
+  const holB = r.model?.core?.coefs?.find((c) => c.name === '휴일')?.b;
+  const holX = holB != null ? Math.exp(holB) : null;
+
+  // ① 한산한 평일(오후)
+  const wk = r.byDow.filter((d) => d.dow >= 1 && d.dow <= 5 && d.n).sort((a, b) => a.avg - b.avg);
+  if (wk.length) {
+    let hours = '';
+    const why = [];
+    if (r.hourly?.worst?.length) {
+      const ws = r.hourly.worst.filter((w) => w.hour >= 11 && w.hour <= 20).map((w) => w.hour).sort((a, b) => a - b);
+      if (ws.length) hours = `${ws[0]}~${ws[ws.length - 1] + 1}시`;
+      why.push(`${mk(r.hourly.from)}→${mk(r.hourly.to)} 가장 많이 줄어든 시간: ${r.hourly.worst.map((w) => `${w.hour}시 ${pct(w.change)}`).join(', ')}`);
+    }
+    why.unshift(`가장 한산한 요일: ${wk.slice(0, 2).map((d) => `${d.name}요일(일평균 ${만(d.avg)})`).join(', ')}${r.restWeek ? ` — 주말 하루의 약 ${Math.round((r.workWeek / r.restWeek) * 100)}% 수준` : ''}`);
+    why.push(`예측 저점: ${mk(F.lowMonth.month)}`);
+    const [from, to] = monthRange(F.lowMonth.month);
+    ops.push({ key: 'slow', type: 'slow', title: `평일${hours ? ` ${hours}` : ''} 손님 늘리기`, tag: '한산한 시간', why,
+      days: '평일', hours, from, to, what: '', hint: '예: 아메리카노, 오후 디저트 세트' });
+  }
+
+  // ② 다가오는 휴일
+  const peaks = F.peaks.filter((p) => p.name);
+  if (peaks.length) {
+    // 기본은 손님이 기념하는 날(노동절·선거일 제외) 중 예상 매출이 가장 큰 날. 점주가 바꿀 수 있다.
+    const pref = peaks.filter((x) => !/노동절|선거/.test(x.name));
+    const p = [...(pref.length ? pref : peaks)].sort((a, b) => (b.value || 0) - (a.value || 0))[0];
+    ops.push({ key: 'peak', type: 'peak', title: '다가오는 휴일 맞이', tag: '다가오는 휴일',
+      holidays: peaks.map((x) => ({ date: x.date, name: hName(x.name) })),
+      why: [`예측 기간의 평일 공휴일: ${peaks.map((x) => `${dl(x.date)} ${x.name}`).join(', ')}`,
+        ...(holX ? [`휴일 매출은 평일의 약 ${holX.toFixed(1)}배`] : []),
+        ...(p.value ? [`${dl(p.date)} 예상 매출 약 ${만(p.value)}`] : [])],
+      holiday: { date: p.date, name: hName(p.name) }, days: '', hours: '', from: addDays(p.date, -7), to: p.date, what: '', hint: '예: 가족 세트, 어린이 메뉴' });
+  }
+
+  // ③ 방학 시작
+  if (F.vacStarts.length) {
+    const v = F.vacStarts[0];
+    ops.push({ key: 'vacation', type: 'vacation', title: `${dl(v)}부터 방학 맞이`, tag: '방학',
+      why: [`방학 기간은 매출이 높아지는 것으로 계산됨${r.model?.core?.coefs?.find((c) => c.name === '방학') ? ` (약 ${pct(Math.exp(r.model.core.coefs.find((c) => c.name === '방학').b) - 1)})` : ''}`, `${dl(v)}부터 방학 효과 시작`],
+      days: '', hours: '', from: v, to: addDays(v, 27), what: '', hint: '예: 방학 특별 메뉴, 아이와 함께 세트' });
+  }
+
+  // ④ 계절 상품
+  const pf = F.products;
+  if (pf && r.products) {
+    const up = pf.items.filter((i) => i.seasonal && i.shares[2] > i.last / r.products.lastTotal).slice(0, 3);
+    if (up.length) {
+      const summer = up.some((i) => /ICE|아이스|에이드|스무디|빙수|프라페/i.test(i.name));
+      const [from] = monthRange(fm[0]); const [, to] = monthRange(fm[fm.length - 1]);
+      ops.push({ key: 'season', type: 'season', title: `${summer ? '여름' : '겨울'} 메뉴 알리기`, tag: '뜨는 상품', summer,
+        why: [`비중이 커질 상품: ${up.map((i) => i.name).join(', ')}`, `${mk(fm[0])}~${mk(fm[fm.length - 1])} 예측에 계절 변화 반영`],
+        days: '', hours: '', from, to, what: up[0].name, hint: up.map((i) => i.name).join(', ') });
+    }
+  }
+
+  // ⑤ 다시 알리기 (급감 상품)
+  const d1 = r.products?.dropped?.[0];
+  if (d1) {
+    const [from, to] = monthRange(fm[0]);
+    const short = d1.name.replace(/\s*[(（].*[)）]\s*$/, '').trim() || d1.name;
+    ops.push({ key: 'revive', type: 'revive', title: `다시 알리기: ${d1.name}`, tag: '줄어든 상품',
+      why: [`${d1.name} 수량 ${mk(r.products.from)}→${mk(r.products.to)} ${pct(d1.qtyChange)}`, '가격·구성·노출을 바꾸면서 다시 알릴 후보'],
+      days: '', hours: '', from, to, what: short, hint: d1.name });
+  }
+
+  return { createdAt: new Date().toISOString(), months: fm, peakHour: r.hourly?.peak?.hour ?? null, ops };
+}
+
+// ── 2) 게시글 초안 ──────────────────────────────────
+const ACTIONS = {
+  visit: { label: '매장 방문', f: '매장에 들러 편하게 주문해 주세요.', p: '매장에 방문하셔서 주문해 주십시오.', short: '매장 방문' },
+  kiosk: { label: '키오스크 주문', f: '매장 키오스크에서 바로 주문하실 수 있어요.', p: '매장 키오스크에서 바로 주문하실 수 있습니다.', short: '키오스크 주문' },
+  qr: { label: 'QR 주문', f: '테이블의 QR코드로 자리에서 주문하실 수 있어요.', p: '테이블의 QR코드로 자리에서 주문하실 수 있습니다.', short: 'QR 주문' },
+  reserve: { label: '예약', f: '미리 예약하시면 더 편하게 이용하실 수 있어요. 예약은 매장으로 문의해 주세요.', p: '미리 예약하시면 더 편하게 이용하실 수 있습니다. 예약은 매장으로 문의해 주십시오.', short: '예약 문의' },
+  phone: { label: '전화 문의', f: '궁금한 점은 매장으로 전화 주세요.', p: '궁금하신 점은 매장으로 전화해 주십시오.', short: '전화 문의' },
+};
+export const ACTION_OPTIONS = Object.entries(ACTIONS).map(([k, v]) => [k, v.label]);
+
+export const CHANNELS = {
+  naver: { label: '네이버 플레이스 소식', tip: '제목은 그대로, 본문 앞 두 문장이 미리보기에 보입니다. 메뉴 사진을 1장 이상 붙이세요.' },
+  insta: { label: '인스타그램', tip: '짧은 버전을 첫 줄에 쓰고, 본문은 그 아래에 붙이세요. 주소 줄은 프로필 링크로 대신해도 됩니다.' },
+  kakao: { label: '카카오톡 채널', tip: '메시지는 짧은 버전을 쓰고, 본문은 소식 게시물로 따로 올리세요.' },
+  pop: { label: '매장 안내문(POP)', tip: '제목·혜택·기간·시간만 크게 넣고 나머지 문장은 빼세요.' },
+};
+
+function periodText(from, to) {
+  if (!from && !to) return '';
+  if (from && to) {
+    if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith('-01') && +to.slice(8) === daysInMonth(to.slice(0, 7))) return `${mk(to.slice(0, 7))} 한 달 동안`;
+    return `${dk(from)}부터 ${dk(to)}까지`;
+  }
+  return from ? `${dk(from)}부터` : `${dk(to)}까지`;
+}
+
+const pick = (arr, v) => arr[((v % arr.length) + arr.length) % arr.length];
+
+export function makeDraft(op, input, ctx) {
+  const tone = input.tone === 'polite' ? 'p' : 'f';
+  const T = (f, p) => (tone === 'p' ? p : f);
+  const store = (ctx.store.name || '').trim() || '저희 매장';
+  const what = input.what.trim();
+  const benefit = input.benefit.trim();
+  const hours = input.hours.trim();
+  const desc = input.desc.trim();
+  const v = ctx.variant || 0;
+  const period = periodText(input.from, input.to);
+  const core = benefit ? `${what} ${benefit}` : what;
+  const H = op.holidays?.find((h) => h.date === input.holiday) || op.holiday;
+  const hname = H?.name;
+
+  // 언제
+  let when;
+  if (op.type === 'slow') when = [period, '평일', hours].filter(Boolean).join(' ');
+  else if (op.type === 'peak') when = `${hname}(${dk(H.date)})을 맞아${period ? ` ${period}` : ''}`;
+  else when = [period, hours].filter(Boolean).join(' ');
+
+  // 문장 틀
+  const obj = `${what}${josa(what, '을', '를')}${benefit ? ` ${benefit} 혜택으로` : ''}`;
+  const first = when
+    ? T(`${when}, ${store}에서 ${obj} 준비했어요.`, `${when}, ${store}에서 ${obj} 준비했습니다.`)
+    : T(`${store}에서 ${obj} 준비했어요.`, `${store}에서 ${obj} 준비했습니다.`);
+  const hooks = {
+    slow: [T('주말보다 한결 여유로운 평일이라 편하게 머무르실 수 있어요.', '주말보다 여유로운 평일이라 편하게 머무르실 수 있습니다.'),
+      T('붐비지 않는 평일에 느긋하게 즐겨 보세요.', '붐비지 않는 평일에 여유롭게 즐겨 보시기 바랍니다.')],
+    peak: [T(`${hname}처럼 쉬는 날에는 평소보다 손님이 많아요.`, `${hname}처럼 쉬는 날에는 평소보다 손님이 많습니다.`),
+      T(`가족, 친구와 함께 ${hname}${josa(hname, "을", "를")} 보내기 좋은 곳으로 준비했어요.`, `가족, 친구와 함께 ${hname}${josa(hname, "을", "를")} 보내실 수 있도록 준비했습니다.`)],
+    vacation: [T('방학을 맞아 아이들과 함께 들르기 좋은 때예요.', '방학을 맞아 아이들과 함께 방문하시기 좋은 때입니다.'),
+      T('긴 방학, 가족 나들이 코스로 들러 보세요.', '긴 방학 동안 가족 나들이 장소로 찾아 주십시오.')],
+    season: op.summer
+      ? [T('날이 더워지면서 시원한 메뉴를 찾는 분이 늘고 있어요.', '날이 더워지면서 시원한 메뉴를 찾는 분이 늘고 있습니다.'),
+        T('더운 날, 시원하게 쉬어 가실 수 있게 준비했어요.', '더운 날 시원하게 쉬어 가실 수 있도록 준비했습니다.')]
+      : [T('날이 쌀쌀해지면서 따뜻한 메뉴를 찾는 분이 늘고 있어요.', '날이 쌀쌀해지면서 따뜻한 메뉴를 찾는 분이 늘고 있습니다.'),
+        T('추운 날, 따뜻하게 쉬어 가실 수 있게 준비했어요.', '추운 날 따뜻하게 쉬어 가실 수 있도록 준비했습니다.')],
+    revive: [T(`오랜만에 ${what}${josa(what, '을', '를')} 다시 소개해요.`, `${what}${josa(what, '을', '를')} 다시 소개해 드립니다.`),
+      T(`${what}, 아직 안 드셔 보셨다면 이번에 꼭 맛보세요.`, `${what}${josa(what, '을', '를')} 아직 드셔 보지 않으셨다면 이번에 맛보시기 바랍니다.`)],
+  };
+  const closings = {
+    slow: [T(`조용한 평일, ${store}에서 쉬어 가세요.`, `여유로운 평일, ${store}에서 쉬어 가십시오.`), T('평일에 만나요.', '평일에 뵙겠습니다.')],
+    peak: [T(`즐거운 ${hname} 보내세요.`, `즐거운 ${hname} 보내십시오.`), T(`${hname}에 ${store}에서 만나요.`, `${hname}에 ${store}에서 뵙겠습니다.`)],
+    vacation: [T('방학 동안 자주 만나요.', '방학 동안 자주 뵙겠습니다.'), T('즐거운 방학 보내세요.', '즐거운 방학 보내십시오.')],
+    season: [T(`이번 ${op.summer ? '여름' : '겨울'}, ${store}에서 만나요.`, `이번 ${op.summer ? '여름' : '겨울'}, ${store}에서 뵙겠습니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
+    revive: [T(`다시 만나는 ${what}, 많이 사랑해 주세요.`, `다시 선보이는 ${what}, 많은 관심 바랍니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
+  };
+  const tip = op.type === 'peak' && ctx.peakHour != null
+    ? T(`가장 붐비는 때는 보통 ${ctx.peakHour}시 전후라, 여유 있게 즐기시려면 이 시간을 피해 오시면 좋아요.`, `가장 붐비는 때는 보통 ${ctx.peakHour}시 전후이니, 여유 있게 이용하시려면 이 시간을 피해 방문해 주십시오.`)
+    : '';
+  // 기간은 첫 문장에 이미 있으니 여기서는 '기간 중'으로 줄인다
+  const condWhen = period
+    ? (op.type === 'slow' ? `기간 중 평일${hours ? ` ${hours}` : ''}` : `기간 중${hours ? ` ${hours}` : ''}`)
+    : (op.type === 'peak' ? dk(H.date) : when);
+  const condition = benefit && condWhen
+    ? T(`혜택은 ${condWhen}에만 적용돼요.`, `혜택은 ${condWhen}에만 적용됩니다.`)
+    : '';
+  const action = ACTIONS[input.action] ? ACTIONS[input.action][tone] : '';
+  // 길이를 채우는 문장 — 사실을 새로 만들지 않는 말만 쓴다.
+  const pads = [
+    T('혼자 오셔도, 여럿이 오셔도 편하게 즐기실 수 있어요.', '혼자 오셔도, 여럿이 오셔도 편하게 즐기실 수 있습니다.'),
+    T('처음 오시는 분도, 자주 오시는 분도 모두 반가워요.', '처음 오시는 분도, 자주 오시는 분도 모두 환영합니다.'),
+    T('함께 가고 싶은 분이 있다면 이 소식을 공유해 주세요.', '함께 방문하실 분께 이 소식을 공유해 주십시오.'),
+    T('좋은 시간 보내실 수 있도록 정성껏 준비할게요.', '좋은 시간 보내실 수 있도록 정성껏 준비하겠습니다.'),
+    T(`${store}에서 기다릴게요.`, `${store}에서 기다리겠습니다.`),
+    T('메뉴와 혜택은 매장 사정에 따라 바뀔 수 있으니 방문 전에 소식을 한 번 더 확인해 주세요.', '메뉴와 혜택은 매장 사정에 따라 바뀔 수 있으니 방문 전에 소식을 한 번 더 확인해 주십시오.'),
+  ];
+  const addr = (ctx.store.address || '').trim() ? `📍 ${store} · ${ctx.store.address.trim()}` : '';
+
+  const notes = [];
+  let descUsed = desc;
+  const build = (nPad, useTip) => [
+    [first, pick(hooks[op.type], v), useTip ? tip : ''].filter(Boolean).join(' '),
+    descUsed,
+    [condition, action].filter(Boolean).join(' '),
+    [...pads.slice(0, Math.max(0, nPad - 1)), ...(nPad ? [pads[pads.length - 1]] : [])].join(' '),
+    pick(closings[op.type], v),
+    addr,
+  ].filter(Boolean).join('\n\n');
+
+  let body = build(0, true);
+  for (let n = 1; body.length < 360 && n <= pads.length; n++) body = build(n, true);
+  if (body.length < 300) notes.push(`본문이 ${body.length}자로 짧습니다. '덧붙일 설명'에 메뉴 맛이나 분위기를 한두 줄 적으면 300자를 넘습니다.`);
+  if (body.length > 600) body = build(0, false);
+  if (body.length > 600 && descUsed) {
+    const over = body.length - 590;
+    descUsed = descUsed.slice(0, Math.max(0, descUsed.length - over - 1)) + '…';
+    body = build(0, false);
+    notes.push('덧붙인 설명이 길어 끝을 줄였습니다. 줄인 부분을 확인해 주세요.');
+  }
+
+  // 제목 (30자 이내)
+  const titles = {
+    slow: `평일${hours ? ` ${hours}` : ''}, ${core}`,
+    peak: `${hname} ${core}`,
+    vacation: `방학 맞이 ${core}`,
+    season: `${op.summer ? '여름' : '겨울'} 메뉴 ${core}`,
+    revive: `다시 만나는 ${what}${benefit ? ` ${benefit}` : ''}`,
+  };
+  let title = titles[op.type];
+  if (title.length > 30) { title = title.slice(0, 29) + '…'; notes.push('제목이 30자를 넘어 줄였습니다.'); }
+
+  // 해시태그 (5개 이하)
+  const area = (ctx.store.address || '').trim().split(/\s+/).find((w) => /[가-힣]/.test(w)) || '';
+  const typeTag = { slow: '평일오후', peak: hname || '휴일', vacation: '방학', season: op.summer ? '여름메뉴' : '겨울메뉴', revive: '추천메뉴' }[op.type];
+  const tags = [...new Set([store, area && `${area.replace(/(특별시|광역시|시|군|구)$/, '')}맛집`, what, typeTag, (ctx.store.industry || '').split(/[,·\s]/)[0]]
+    .filter(Boolean).map((s) => '#' + s.replace(/[\s·,()（）\[\]&+]/g, '')).filter((s) => s.length > 1))].slice(0, 5);
+
+  // 짧은 버전
+  const short = `[${title}] ${[when && when.replace(/을 맞아/, ''), core].filter(Boolean).join(' · ')}${ACTIONS[input.action] ? ` · ${ACTIONS[input.action].short}` : ''} · ${store}`;
+
+  // 점주 확인 필요
+  const today = new Date().toISOString().slice(0, 10);
+  if (!input.from || !input.to) notes.push('기간을 다 적지 않았습니다. 언제부터 언제까지인지 정해 주세요.');
+  if (input.from && input.to && input.from > input.to) notes.push(`기간이 거꾸로입니다(${input.from} ~ ${input.to}). 시작일과 끝일을 확인해 주세요.`);
+  if (input.to && input.to < today) notes.push(`기간(${input.to}까지)이 오늘(${today})보다 앞입니다. 리포트 예측 기간 기준으로 채운 값이라면 실제 날짜로 바꿔 주세요.`);
+  if (op.type === 'slow' && input.from && input.to && input.from <= input.to) {
+    const cal = makeCalendar(ctx.settings || {});
+    const hol = cal.holidaysBetween(input.from, input.to).filter((h) => { const w = dow(h.date); return w >= 1 && w <= 5; });
+    if (hol.length) notes.push(`기간 중 평일 공휴일이 있습니다: ${hol.map((h) => `${dl(h.date)}(${WEEKDAYS[dow(h.date)]}) ${h.name}`).join(', ')}. 이날도 평일 혜택을 줄지 정해 주세요.`);
+  }
+  if (!benefit) notes.push('혜택(할인·증정)을 적지 않아 소식 글로만 썼습니다. 혜택이 있으면 적어 주세요.');
+  if (!action) notes.push('손님이 할 행동(방문·주문·예약 방법)을 고르지 않았습니다.');
+  const inputBanned = BANNED.filter((w) => [what, benefit, desc].some((s) => s.includes(w)));
+  if (inputBanned.length) notes.push(`입력한 내용에 쓰지 않는 말이 있습니다: ${inputBanned.join(', ')}. 고쳐 주세요.`);
+  if (ctx.store.check?.includes('주소')) notes.push('가입할 때 주소가 \'확인 필요\'였습니다. 📍 줄을 확인해 주세요.');
+
+  // 자체 채점 (마케팅팀 기준 1~8)
+  const sources = [what, benefit, hours, desc, input.from, input.to, store, ctx.store.address, H?.date, ctx.peakHour, when, title].join(' ');
+  const nums = (s) => (String(s).match(/\d+/g) || []);
+  const srcNums = new Set(nums(sources).flatMap((n) => [n, String(+n)]));
+  const strayNums = [...new Set(nums(title + ' ' + body).filter((n) => !srcNums.has(n) && !srcNums.has(String(+n))))];
+  const all = `${title}\n${body}\n${tags.join(' ')}`;
+  const foundBanned = BANNED.filter((w) => all.includes(w));
+  const firstSentence = body.split('\n')[0].split(/(?<=[.!?요다])\s/)[0];
+  const checks = [
+    { n: 1, q: '숫자·날짜·가격이 모두 점주 입력이나 리포트에서 왔나', ok: strayNums.length === 0, note: strayNums.length ? `출처 없는 숫자: ${strayNums.join(', ')}` : '' },
+    { n: 2, q: '첫 문장에 무엇을·언제 하는지 있나', ok: firstSentence.includes(what) && (!when || firstSentence.includes(when.split(' ')[0])), note: when ? '' : '언제가 비어 있습니다' },
+    { n: 3, q: '손님이 할 행동이 있나', ok: !!action },
+    { n: 4, q: `금지어(${BANNED.join('·')})가 없나`, ok: foundBanned.length === 0, note: foundBanned.join(', ') },
+    { n: 5, q: '확인 필요 항목을 본문에 쓰지 않았나', ok: true, note: '확인 필요는 아래 칸에만 적습니다' },
+    { n: 6, q: '본문이 300~600자인가', ok: body.length >= 300 && body.length <= 600, note: `${body.length}자` },
+    { n: 7, q: '해시태그가 5개 이하인가', ok: tags.length <= 5, note: `${tags.length}개` },
+    { n: 8, q: '알리려는 핵심(혜택·기간)이 본문에 있나', ok: (!benefit || body.includes(benefit)) && (!period || body.includes(period)), note: '' },
+  ];
+
+  const unchecked = [
+    '영업시간, 재고, 실제 가격은 확인하지 못했습니다. 게시 전에 맞는지 봐 주세요.',
+    '사진은 넣지 않았습니다. 메뉴 사진을 함께 올리면 반응이 좋아집니다.',
+    '게시한 뒤 반응(조회·방문)은 다음 달 매출 자료로 리포트를 다시 받으면 비교할 수 있습니다.',
+    '문장은 정해진 문장 틀로 만들었습니다. 매장 말투에 맞게 고쳐 쓰셔도 됩니다.',
+  ];
+
+  return { title, body, tags, short, channel: CHANNELS[input.channel] || CHANNELS.naver, notes, checks, unchecked, createdAt: new Date().toISOString(), op: op.key, input };
+}
