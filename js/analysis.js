@@ -76,7 +76,13 @@ export function analyze(tables, settings = {}) {
   // ── 1부: 시간대 변화 (첫 달 → 마지막 달) ──────────────────
   let hourly = null;
   const hPeriods = [...new Set(tables.hourly.map((h) => h.period))].sort();
-  if (hPeriods.length >= 2) {
+  if (hPeriods.length === 1) {
+    // 한 달뿐이면 변화 대신 그 달의 시간대 분포만
+    const a = hPeriods[0], H = tables.hourly.filter((h) => h.period === a), tot = sum(H, (h) => h.amount);
+    const rows = Object.entries(groupBy(H, 'hour')).map(([h, v]) => ({ hour: +h, b: sum(v, (x) => x.amount), share: sum(v, (x) => x.amount) / tot })).sort((x, y) => x.hour - y.hour);
+    hourly = { single: true, from: a, to: a, rows, worst: [], best: [], main: rows, excluded: [],
+      peak: [...rows].sort((x, y) => y.b - x.b)[0], top3: [...rows].sort((x, y) => y.b - x.b).slice(0, 3) };
+  } else if (hPeriods.length >= 2) {
     const a = hPeriods[0], b = hPeriods[hPeriods.length - 1];
     const A = groupBy(tables.hourly.filter((h) => h.period === a), 'hour'), B = groupBy(tables.hourly.filter((h) => h.period === b), 'hour');
     const totA = sum(tables.hourly.filter((h) => h.period === a), (h) => h.amount);
@@ -94,7 +100,10 @@ export function analyze(tables, settings = {}) {
 
   // ── 1부: 구역·카테고리·상품 ──────────────────────────────
   let products = null;
-  const pPeriods = [...new Set(tables.products.map((p) => p.period))].filter((p) => /^\d{4}-\d{2}$/.test(p)).sort();
+  // 달별 상품 자료가 있으면 그것을, 없으면 여러 달을 합친 파일(가장 최근 것 하나)을 기간 합계로 쓴다
+  const allP = [...new Set(tables.products.map((p) => p.period))];
+  const single = allP.filter((p) => /^\d{4}-\d{2}$/.test(p)).sort();
+  const pPeriods = single.length ? single : allP.filter((p) => /^\d{4}-\d{2}~\d{4}-\d{2}$/.test(p)).sort().slice(-1);
   if (pPeriods.length) {
     const pf = pPeriods[0], pl = pPeriods[pPeriods.length - 1];
     const P = tables.products.filter((p) => pPeriods.includes(p.period));

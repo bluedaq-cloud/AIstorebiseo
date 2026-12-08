@@ -48,7 +48,7 @@
 | `index.html`, `assets/` | 화면 |
 | `js/xlsx.js` | 엑셀 읽기 (외부 라이브러리 없음) |
 | `js/adapters.js` | POS 파일 종류 판별, 표준 표로 정리, 합계 검산 |
-| `js/calendar.js` | 공휴일·방학 달력 (2025~2027) |
+| `js/calendar.js` | 공휴일·방학 달력 (2022~2027, 2027은 추정) |
 | `js/stats.js`, `js/analysis.js` | 회귀분석, 검증, 예측 |
 | `js/report.js` | 리포트 문장·표·그래프 |
 | `js/marketing.js` | 서비스 2: 홍보 기회 넘김, 게시글 초안, 자체 채점 |

@@ -1,3 +1,4 @@
+import { expandPeriod } from './adapters.js';
 // 달별로 쌓기 — 새 달을 올리면 더하고, 같은 달·같은 종류를 다시 올리면 바꾼다.
 // 저장 모양: { tables: { daily, products, hourly, channels }, checks, fileInfo }
 
@@ -52,7 +53,7 @@ export function monthCoverage(d) {
   const map = new Map();
   const add = (m, kind) => { if (!/^\d{4}-\d{2}$/.test(m || '')) return; (map.get(m) || map.set(m, new Set()).get(m)).add(kind); };
   for (const x of t.daily) add(x.date.slice(0, 7), 'daily');
-  for (const x of t.products) add(x.period, 'products');
+  for (const x of t.products) for (const m of expandPeriod(x.period)) add(m, 'products');
   for (const x of t.hourly) add(x.period, 'hourly');
   for (const x of t.channels) add(x.period, 'channels');
   return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, kinds]) => ({

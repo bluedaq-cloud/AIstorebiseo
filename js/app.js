@@ -213,8 +213,9 @@ async function handleFiles(list) {
 const drop = $('#drop');
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
 drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handleFiles(e.dataTransfer.files); });
-$('#file-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); handleFiles([...e.dataTransfer.files]); });
+// 파일 목록을 먼저 복사한다 — 입력 칸을 비우면 원래 목록도 비어 첫 파일만 읽히던 문제
+$('#file-input').addEventListener('change', (e) => { const list = [...e.target.files]; e.target.value = ''; handleFiles(list); });
 $('#clear-data').addEventListener('click', () => {
   if (!confirm('이 브라우저에 저장된 매출 자료를 지울까요? (가입 정보는 남습니다)')) return;
   localStorage.removeItem(K.data(current().id)); session = { tables: null, checks: [], fileInfo: [] }; pendingBatch = null; renderFiles();

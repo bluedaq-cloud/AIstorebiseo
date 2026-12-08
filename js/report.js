@@ -1,7 +1,7 @@
 // 리포트 화면 — analysis.js의 숫자를 클과장의 문장·표·그래프로 바꾼다.
 // 규칙: 문장 속 숫자는 모두 분석 결과에서 온다. 매출을 보장·단정하는 말은 쓰지 않는다.
 
-import { WEEKDAYS, dow } from './calendar.js';
+import { WEEKDAYS, dow, HOLIDAYS } from './calendar.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const 억 = (v) => (Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2).replace(/0$/, '')}억 원` : `${Math.round(v / 1e4).toLocaleString()}만 원`);
@@ -11,7 +11,7 @@ const 원 = (v) => (v == null ? '-' : Math.round(v).toLocaleString());
 const P = (v, d = 1) => (v == null || !isFinite(v) ? '-' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(d)}%`);
 const P0 = (v) => P(v, 0);
 const 배 = (v) => `×${v.toFixed(2)}`;
-const mlabel = (ym) => `${+ym.slice(5)}월`;
+const mlabel = (ym) => (String(ym).includes('~') ? `${+ym.slice(5, 7)}~${+ym.slice(-2)}월` : `${+ym.slice(5)}월`);
 const dlabel = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
 const dlabelW = (d) => `${dlabel(d)}(${WEEKDAYS[dow(d)]})`;
 // 받침에 맞는 조사: josa('가상카페(로비)', '이', '가') → '가'. 마지막 한글·숫자 기준.
@@ -81,6 +81,8 @@ export function renderReport(r, ctx) {
   const coef = (name) => core.coefs.find((c) => c.name === name);
   const hol = coef('휴일'), vac = coef('방학'), tr = coef('추세');
   const holX = Math.exp(hol.b), vacX = vac ? Math.exp(vac.b) : null, trM = Math.exp(tr.b) - 1;
+  // 휴일·방학·추세로 잘 설명되지 않는 매장(설명력 30% 미만) — '쉬는 날 장사'라고 단정하지 않는다
+  const weakFit = core.r2 < 0.3, weakHol = holX < 1.15;
   const fM = r.firstM, lM = r.lastM;
   const ordChg = fM.orders ? lM.orders / fM.orders - 1 : null;
   const tkChg = fM.ticket && lM.ticket ? lM.ticket / fM.ticket - 1 : null;
@@ -97,7 +99,9 @@ export function renderReport(r, ctx) {
       : ` ${down ? '감소' : '증가'} 원인은 <b>객단가</b>입니다. 객단가가 ${원(fM.ticket)}원 → ${원(lM.ticket)}원(${P0(tkChg)}), 주문건수는 ${P0(ordChg)}였습니다.`;
   }
   const sum2 = `${mlabel(M[0].month)}~${mlabel(M[M.length - 1].month)} 실매출 ${억(F.pastTotal)}. ${M.map((m) => `${mlabel(m.month)} ${억(m.sales).replace(' 원', '')}`).join(' → ')}${M.length > 1 ? `으로 ${P0(lM.sales / fM.sales - 1)} ${down ? '줄었습니다' : '늘었습니다'}` : ''}.${cause}`;
-  const sum3 = `매출을 움직이는 변수는 <b>'쉬는 날'</b>입니다. 휴일(토·일·공휴일)은 평일의 약 ${holX.toFixed(1)}배${vac ? `, 방학 기간은 매출을 약 ${Math.round((vacX - 1) * 100)}% 끌어올립니다` : '입니다'}. 이 변수들만으로 일매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.`;
+  const sum3 = weakFit
+    ? `이 매장은 <b>쉬는 날과 평일의 매출 차이가 작습니다</b>(휴일은 평일의 약 ${holX.toFixed(1)}배). 휴일·방학·추세로는 하루 매출 변동의 ${Math.round(core.r2 * 100)}%만 설명되므로, 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오. 날씨·행사·배달 같은 다른 요인이 더 클 수 있습니다.`
+    : `매출을 움직이는 변수는 <b>'쉬는 날'</b>입니다. 휴일(토·일·공휴일)은 평일의 약 ${holX.toFixed(1)}배${vac ? `, 방학 기간은 매출을 약 ${Math.round((vacX - 1) * 100)}% 끌어올립니다` : '입니다'}. 이 변수들만으로 일매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.`;
   const hi = F.highMonth, lo = F.lowMonth;
   const sum4 = `${mlabel(hi.month)}이 가장 높고(${억(hi.기준)}, 휴일 ${hi.weekend + hi.pubWeekday}일${hi.pubWeekday ? ` · 평일 공휴일 ${hi.pubWeekday}일` : ''}), ${mlabel(lo.month)}이 저점(${억(lo.기준)}, 휴일 ${lo.weekend + lo.pubWeekday}일)일 가능성이 큽니다.${F.vacStarts.length ? ` ${F.vacStarts.map(dlabel).join(', ')}부터는 방학 효과가 붙습니다.` : ''}`;
   let sum5 = '';
@@ -128,7 +132,12 @@ export function renderReport(r, ctx) {
   const pubNote = r.pubDays.length ? `평일에 걸린 공휴일: ${r.pubDays.map((p) => `${dlabelW(p.date)} ${esc(p.name)} ${만(p.sales)}원(평소 같은 요일의 ${p.ratio.toFixed(1)}배)`).join(' · ')}.` : '';
 
   let hourHtml = '';
-  if (r.hourly) {
+  if (r.hourly && r.hourly.single) {
+    const H = r.hourly;
+    hourHtml = `<h3>시간대별 매출 (${mlabel(H.from)})</h3>
+      <p>매출이 가장 큰 시간은 ${H.top3.map((x) => `<b>${x.hour}시</b>(${(x.share * 100).toFixed(1)}%)`).join(', ')}입니다. 시간대 자료가 한 달뿐이라 달 사이 변화는 다음 달 자료를 올리면 보여 드립니다.</p>
+      ${bars(H.rows.filter((x) => x.share >= 0.01).map((x) => ({ label: `${x.hour}시`, value: x.b })), { note: '시간대별 매출 · 비중 1% 미만 시간 제외' })}`;
+  } else if (r.hourly) {
     const H = r.hourly;
     hourHtml = `<h3>시간대 변화 (${mlabel(H.from)} → ${mlabel(H.to)})</h3>
       <p>${mlabel(H.from)} 대비 ${mlabel(H.to)}에 ${H.worst.map((w) => `<b>${w.hour}시 ${P0(w.change)}</b>`).join(', ')}로 가장 많이 줄었고, ${H.best.map((w) => `${w.hour}시 ${P0(w.change)}`).join(', ')}는 비교적 버텼습니다. 가장 매출이 큰 시간은 ${H.peak.hour}시입니다.</p>
@@ -138,16 +147,18 @@ export function renderReport(r, ctx) {
   let prodHtml = '';
   if (r.products) {
     const PR = r.products;
-    const zHead = ['구역', ...PR.periods.map((p) => `${mlabel(p)}(백만 원)`), `${mlabel(PR.to)} 비중`, `${mlabel(PR.from)}→${mlabel(PR.to)}`];
+    const one = PR.from === PR.to;   // 상품 자료가 한 기간뿐이면 변화 칸·문장을 뺀다
+    const chg = `${mlabel(PR.from)}→${mlabel(PR.to)}`;
+    const zHead = ['구역', ...PR.periods.map((p) => `${mlabel(p)}(백만 원)`), `${mlabel(PR.to)} 비중`, ...(one ? [] : [chg])];
     const top = PR.zones[0], worst = [...PR.zones].sort((a, b) => a.change - b.change)[0];
-    prodHtml = `<h3>구역·카테고리·상품 구조</h3>
-      <p><b>${esc(top.zone)}</b>${josa(top.zone, '이', '가')} 매출의 ${Math.round(top.share * 100)}%를 차지하고, 가장 크게 줄어든 곳은 <b>${esc(worst.zone)}</b>(${P0(worst.change)})입니다.</p>
-      ${table(zHead, PR.zones.map((z) => [esc(z.zone), ...z.by.map(백만), `${Math.round(z.share * 100)}%`, P0(z.change)]))}
-      ${table(['카테고리', `${mlabel(PR.to)}(백만 원)`, '비중', `${mlabel(PR.from)}→${mlabel(PR.to)}`], PR.categories.filter((c) => c.share >= 0.005).slice(0, 10).map((c) => [esc(c.category), 백만(c.last), `${(c.share * 100).toFixed(1)}%`, P0(c.change)]))}
+    prodHtml = `<h3>구역·카테고리·상품 구조${one ? ` (${mlabel(PR.to)})` : ''}</h3>
+      <p><b>${esc(top.zone)}</b>${josa(top.zone, '이', '가')} 매출의 ${Math.round(top.share * 100)}%를 차지${one ? '합니다.' : `하고, 가장 크게 줄어든 곳은 <b>${esc(worst.zone)}</b>(${P0(worst.change)})입니다.`}${one ? ' 상품 자료가 한 기간뿐이라 기간 사이 변화는 비워 두었습니다.' : ''}</p>
+      ${PR.zones.length > 1 || !one ? table(zHead, PR.zones.map((z) => [esc(z.zone), ...z.by.map(백만), `${Math.round(z.share * 100)}%`, ...(one ? [] : [P0(z.change)])])) : ''}
+      ${PR.categories.length > 1 || !one ? table(['카테고리', `${mlabel(PR.to)}(백만 원)`, '비중', ...(one ? [] : [chg])], PR.categories.filter((c) => c.share >= 0.005).slice(0, 10).map((c) => [esc(c.category), 백만(c.last), `${(c.share * 100).toFixed(1)}%`, ...(one ? [] : [P0(c.change)])])) : ''}
       <p>${mlabel(PR.to)} 매출 상위 10개 상품이 전체의 ${Math.round(PR.top10Share * 100)}%입니다.${PR.unsold ? ` 메뉴에 있지만 ${mlabel(PR.to)}에 한 개도 안 팔린 상품이 ${PR.unsold}개 있습니다(메뉴 정리 후보).` : ''}</p>
-      ${table(['순위', '상품', '카테고리', '매출(백만 원)', '수량', `${mlabel(PR.from)}→${mlabel(PR.to)} 수량`], PR.top10.map((i, k) => [k + 1, esc(i.name), esc(i.category), 백만(i.amount), i.qty.toLocaleString(), P0(i.qtyChange)]))}
-      <ul>${PR.held.length ? `<li><b>버틴 상품</b>: ${PR.held.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}
-      ${PR.dropped.length ? `<li><b>급감 상품</b>: ${PR.dropped.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}</ul>`;
+      ${table(['순위', '상품', '카테고리', '매출(백만 원)', '수량', ...(one ? [] : [`${chg} 수량`])], PR.top10.map((i, k) => [k + 1, esc(i.name), esc(i.category), 백만(i.amount), i.qty.toLocaleString(), ...(one ? [] : [P0(i.qtyChange)])]))}
+      <ul>${one ? '' : PR.held.length ? `<li><b>버틴 상품</b>: ${PR.held.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}
+      ${!one && PR.dropped.length ? `<li><b>급감 상품</b>: ${PR.dropped.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}</ul>`;
   }
 
   let chanHtml = '';
@@ -190,11 +201,19 @@ export function renderReport(r, ctx) {
     const gain = sum(lowWork, (d) => d.기준) * 0.1;
     acts.push(`<b>${mlabel(lo.month)} 평일 ${hrs} 프로모션.</b> 지난 기간 감소가 가장 큰 시간대입니다. 평일 매출을 10%만 올려도 ${mlabel(lo.month)} 매출이 약 ${만(gain)}원 늘어납니다.`);
   }
-  if (F.peaks.length || F.vacStarts.length) {
-    const vals = F.peaks.map((p) => p.value).filter(Boolean);
-    acts.push(`<b>피크 구간 대비.</b> ${F.peaks.map((p) => dlabelW(p.date)).join(', ')}${F.vacStarts.length ? `, ${F.vacStarts.map(dlabel).join(', ')} 이후 방학` : ''}에 인력·재고를 주말 수준으로 맞추십시오.${vals.length ? ` 평일 공휴일 하루 예상 매출은 약 ${만(Math.min(...vals))}~${만(Math.max(...vals))}원입니다.` : ''}`);
+  if (r.hourly && r.hourly.single) {
+    // 시간대 자료가 한 달뿐: 변화 대신 매출이 몰리는 시간을 알려 준다
+    const t3 = [...r.hourly.top3].sort((a, b) => a.hour - b.hour);
+    const near = t3.at(-1).hour - t3[0].hour === 2;
+    const hrs = near ? `${t3[0].hour}~${t3.at(-1).hour + 1}시` : t3.map((x) => `${x.hour}시`).join('·');
+    acts.push(`<b>${hrs} 준비 집중.</b> ${mlabel(r.hourly.from)} 매출의 ${Math.round(sum(t3, (x) => x.share) * 100)}%가 이 세 시간에 나왔습니다. 이 시간 전에 인력·준비를 맞추고, 그 밖의 한산한 시간은 홍보·정비에 쓰십시오.`);
   }
-  if (r.products) {
+  if (!weakHol && (F.peaks.length || F.vacStarts.length)) {
+    const vals = F.peaks.map((p) => p.value).filter(Boolean);
+    const when = [...F.peaks.map((p) => dlabelW(p.date)), ...(F.vacStarts.length ? [`${F.vacStarts.map(dlabel).join(', ')} 이후 방학`] : [])].join(', ');
+    acts.push(`<b>피크 구간 대비.</b> ${when}에 인력·재고를 주말 수준으로 맞추십시오.${vals.length ? ` 평일 공휴일 하루 예상 매출은 약 ${만(Math.min(...vals))}~${만(Math.max(...vals))}원입니다.` : ''}`);
+  }
+  if (r.products && r.products.from !== r.products.to) {
     const wz = [...r.products.zones].sort((a, b) => a.change - b.change)[0];
     const d1 = r.products.dropped[0];
     if (wz && wz.change < -0.4) acts.push(`<b>${esc(wz.zone)} 상품 재설계.</b> ${mlabel(r.products.from)} 대비 ${P0(wz.change)}로 가장 크게 줄었습니다.${d1 ? ` 특히 ${esc(d1.name)}(${P0(d1.qtyChange)}) — 평일 오후·가족 단위 상품을 검토해 볼 수 있습니다.` : ''}`);
@@ -221,6 +240,11 @@ export function renderReport(r, ctx) {
   for (const f of fileInfo.filter((f) => f.note)) unchecked.push(`${esc(f.name)}: ${esc(f.note)}`);
   if (!r.meta.hasProducts) unchecked.push('상품 판매량 파일이 없어 구역·카테고리·상품 분석과 상품별 예측을 비웠습니다.');
   if (!r.meta.hasHourly) unchecked.push('시간대 파일이 없어 시간대 변화를 비웠습니다.');
+  const yrs = [...new Set([r.meta.first.slice(0, 4), fm.at(-1).month.slice(0, 4)])].map(Number);
+  const noHol = [];
+  for (let y = Math.min(...yrs); y <= Math.max(...yrs); y++) if (!HOLIDAYS[y]) noHol.push(y);
+  if (noHol.length) unchecked.push(`${noHol.join('·')}년 공휴일 표가 없어 그해 공휴일을 평일로 계산했습니다. 설정에서 공휴일을 더해 주세요.`);
+  if (!r.months.some((m) => m.orders > 0)) unchecked.push('주문건수 열을 찾지 못해 객단가를 계산하지 못했습니다.');
   if (fm.some((f) => f.month >= '2027')) unchecked.push('2027년 공휴일은 추정값입니다. 정부 발표와 다르면 설정에서 고쳐 주세요.');
   if (!store.vacationsSet && r.meta.calendar.useVacation) unchecked.push(`방학 기간은 기본값(${esc(vacs)})을 썼습니다. 지역 학교 일정에 맞게 설정에서 고치면 예측이 정확해집니다.`);
   if (!unchecked.length) unchecked.push(checks.length ? `검산 ${checks.length}건 모두 일치했습니다. 확인하지 못한 항목이 없습니다.` : '확인하지 못한 항목이 없습니다.');
@@ -240,6 +264,7 @@ export function renderReport(r, ctx) {
     : `<div class="stale">자료 마지막 날(${dlabel(r.meta.last)})이 <b>${gap}일 전</b>입니다. 아래는 ${dlabel(D.from)}부터의 예측입니다. <b>최근 달 자료를 올리면 실제 앞날을 예측합니다.</b></div>`;
   const two = D.days.slice(0, 14);
   const busy2 = two.filter((d) => d.level === '바쁨'), slow2 = two.filter((d) => d.level === '한산');
+  const weakNote = weakFit ? ' 이 매장은 날짜에 따른 차이가 작아 예측이 평소 수준에 가깝습니다. 범위를 넉넉히 보세요.' : '';
   const biasNote = D.bt && D.bt.sumErr > 0.03 ? ` 최근 검증에서 실제보다 ${Math.round(D.bt.sumErr * 100)}% 높게 맞혔으니 <b>범위 아래쪽</b>에 가깝게 보세요.` : D.bt && D.bt.sumErr < -0.03 ? ` 최근 검증에서 실제보다 ${Math.round(-D.bt.sumErr * 100)}% 낮게 맞혔으니 범위 위쪽에 가깝게 보세요.` : '';
   const prevM = M.length > 1 ? M[M.length - 2] : null;
   const lastLine = prevM
@@ -252,12 +277,12 @@ export function renderReport(r, ctx) {
     <div class="o-card">
       <h3>앞으로 2주 예상 매출 <small>${dlabel(two[0].date)}~${dlabel(two[13].date)}</small></h3>
       <div class="days">${two.map(dayCell).join('')}</div>
-      <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 인력·재고를 주말 수준으로.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 홍보·정비에 쓰기 좋습니다.` : ''}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
+      <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 인력·재고를 주말 수준으로.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 홍보·정비에 쓰기 좋습니다.` : ''}${weakNote}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
     </div>
-    <div class="o-card">
+    ${acts.length ? `<div class="o-card">
       <h3>할 일 ${Math.min(3, acts.length)}가지</h3>
       <ol class="todo">${acts.slice(0, 3).map((a) => `<li>${a}</li>`).join('')}</ol>
-    </div>
+    </div>` : ''}
     <div class="o-card">
       <h3>지난달 한 줄</h3>
       <p>${lastLine}</p>
