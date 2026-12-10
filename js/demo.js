@@ -71,7 +71,8 @@ export function demoTables(type = 'food', today = new Date().toISOString().slice
   const MENU_ = retail ? RETAIL : MENU;
   const products = [], hourly = [], hourlyProducts = [], channels = [];
   const hourShape = retail
-    ? [2, 1.5, 1, 0.6, 0.4, 0.4, 0.8, 2, 3, 3, 3, 4, 5, 4, 4, 5, 7, 9, 11, 10, 8, 6, 4, 3]
+    // 무인 반찬가게의 대략적인 하루 모양(저녁 장보기 16~19시가 가장 크고, 밤에도 조금 팔림)을 둥글게 만든 가상 값
+    ? [1.5, 1, 1, 0.5, 0.5, 0.5, 0.5, 1, 2, 2.5, 3, 4, 5, 5.5, 6, 8, 10, 11.5, 11.5, 9, 6, 4, 3, 2]
     : [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 8, 11, 10, 9, 8, 8, 9, 8, 7, 6, 4, 2, 0];
   // 상품·시간대·채널은 POS 월별 내보내기처럼 다 끝난 달만 만든다 (이번 달은 일별만)
   periods.filter((p) => p < end.slice(0, 7) || end.endsWith(String(daysInMonth(p)))).forEach((p, k) => {
@@ -82,7 +83,10 @@ export function demoTables(type = 'food', today = new Date().toISOString().slice
       const amount = Math.round(total * w[j] / W / m[3]) * m[3];
       products.push({ period: p, zone: m[0], category: m[1], product: m[2], qty: amount / m[3], amount });
     });
-    const hs = hourShape.map((h, hh) => h * (!retail && hh >= 15 && hh <= 18 ? Math.exp(-0.12 * k) : 1));
+    // 달이 갈수록 외식은 오후가 약해지고, 소매는 해가 짧아지며 저녁 장보기가 몰리고 밤·점심이 조금 줄어든다 (가상)
+    const hs = hourShape.map((h, hh) => h * (retail
+      ? (hh >= 16 && hh <= 19 ? Math.exp(0.06 * k) : hh >= 22 || hh <= 1 ? Math.exp(-0.1 * k) : hh >= 11 && hh <= 13 ? Math.exp(-0.05 * k) : 1)
+      : (hh >= 15 && hh <= 18 ? Math.exp(-0.12 * k) : 1)));
     const H = hs.reduce((s, x) => s + x, 0);
     const per = retail ? 11000 : 9500;
     hs.forEach((h, hour) => { if (h) hourly.push({ period: p, hour, qty: Math.round(total / per * h / H), amount: Math.round(total * h / H) }); });

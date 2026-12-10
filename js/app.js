@@ -11,7 +11,7 @@ import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS }
 import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js';
 import { mergeData, slimData, monthCoverage } from './store.js';
 
-// 테스트 계정 공통 비밀번호의 SHA-256 값 (원문은 저장소에 두지 않는다)
+// 시범 참여 코드(가입할 때만, 예전 계정은 첫 로그인 때 한 번)의 SHA-256 값 (원문은 저장소에 두지 않는다)
 const PW_HASH = '2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8';
 const K = { users: 'aisb.users', session: 'aisb.session', data: (id) => `aisb.data.${id}`,
   handoff: (id) => `aisb.handoff.${id}`, post: (id) => `aisb.post.${id}` };
@@ -23,6 +23,20 @@ const users = () => JSON.parse(localStorage.getItem(K.users) || '[]');
 const saveUsers = (u) => localStorage.setItem(K.users, JSON.stringify(u));
 const current = () => users().find((u) => u.id === sessionStorage.getItem(K.session)) || null;
 const KIND = { daily: '일자별 매출', weekdaySummary: '요일별 매출', hourlySummary: '시간별 매출', monthly: '월별 매출', products: '상품 판매량', hourlyProducts: '시간별 상품매출', channels: '주문채널', unknown: '알 수 없음', error: '열기 실패' };
+
+// 개인 비밀번호: 소금(무작위) + PBKDF2-SHA256 15만 번. 원래 비밀번호는 저장하지 않는다.
+const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+async function pbkdf2(pw, saltHex, iter) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const salt = new Uint8Array(saltHex.match(/../g).map((h) => parseInt(h, 16)));
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
+}
+async function makePw(pw) {
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 150000;
+  return { salt, iter, hash: await pbkdf2(pw, salt, iter) };
+}
+const checkPw = async (u, pw) => !!u.pw && (await pbkdf2(pw, u.pw.salt, u.pw.iter)) === u.pw.hash;
+const pwProblem = (pw, pw2) => (pw.length < 8 ? '비밀번호는 8자 이상으로 정해 주세요.' : pw !== pw2 ? '비밀번호 확인이 다릅니다.' : '');
 
 async function sha256(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -51,17 +65,21 @@ const RETAIL_RE = /편의|마트|슈퍼|무인|소매|반찬|정육|과일|청�
 const typeOf = (u) => u?.storeType || (RETAIL_RE.test(u?.industry || '') ? 'retail' : 'food');
 const TYPE_LABEL = { food: '외식 매장', retail: '소매 매장' };
 
-$('#signup-form').addEventListener('submit', (e) => {
+$('#signup-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
+  // 시범 참여 코드(공통)는 가입할 때만 확인하고, 로그인은 각자 정한 비밀번호로 한다
+  if ((await sha256(String(fd.get('code') || ''))) !== PW_HASH) { toast('시범 참여 코드가 맞지 않습니다.', true); return; }
+  const pw = String(fd.get('pw') || ''), bad = pwProblem(pw, String(fd.get('pw2') || ''));
+  if (bad) { toast(bad, true); return; }
   // 연락처·주소는 받지 않는다. 매장명·업종·지역은 선택이며 이 브라우저에만 저장된다.
   const f = Object.fromEntries(['name', 'industry', 'region'].map((k) => [k, String(fd.get(k) || '').trim()]));
   const id = nextId();
   const u = { id, ...f, storeType: fd.get('storeType') === 'retail' ? 'retail' : 'food', createdAt: new Date().toISOString(),
-    settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] } };
+    settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] }, pw: await makePw(pw) };
   saveUsers([...users(), u]);
   e.target.reset();
-  $('#issued').innerHTML = `<b>${id}</b> 아이디가 만들어졌습니다(${TYPE_LABEL[u.storeType]}). 비밀번호는 안내받은 <b>시범 공통 비밀번호</b>입니다.`;
+  $('#issued').innerHTML = `<b>${id}</b> 아이디가 만들어졌습니다(${TYPE_LABEL[u.storeType]}). 방금 정한 <b>내 비밀번호</b>로 로그인하세요.`;
   $('#issued').hidden = false;
   $('#login-form [name=id]').value = id;
   $('#login-form').scrollIntoView({ behavior: 'smooth', block: 'start' });   // 휴대폰에서는 로그인 칸이 위에 있다
@@ -74,11 +92,35 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
   const id = String(fd.get('id') || '').trim().toLowerCase();
-  const ok = (await sha256(String(fd.get('pw') || ''))) === PW_HASH;
-  if (!ok) { toast('비밀번호가 맞지 않습니다.', true); return; }
-  if (!users().some((u) => u.id === id)) { toast('이 브라우저에 가입된 아이디가 아닙니다. 먼저 가입해 주세요.', true); return; }
+  const pw = String(fd.get('pw') || '');
+  const u = users().find((x) => x.id === id);
+  if (!u) { toast('이 브라우저에 가입된 아이디가 아닙니다. 먼저 가입해 주세요.', true); return; }
+  if (!u.pw) {
+    // 예전 계정(공통 비밀번호로 만든 것): 공통 비밀번호를 한 번 확인하고 내 비밀번호를 정하게 한다
+    if ((await sha256(pw)) !== PW_HASH) { toast('아이디 또는 비밀번호가 맞지 않습니다.', true); return; }
+    e.target.reset();
+    const f = $('#setpw-form'); f.dataset.id = id; f.querySelector('.setpw-id').textContent = id; f.hidden = false;
+    f.scrollIntoView({ behavior: 'smooth', block: 'start' }); f.elements.pw.focus({ preventScroll: true });
+    return;
+  }
+  if (!(await checkPw(u, pw))) { toast('아이디 또는 비밀번호가 맞지 않습니다.', true); return; }
   sessionStorage.setItem(K.session, id);
   e.target.reset();
+  openHome();
+});
+
+$('#setpw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, id = f.dataset.id;
+  const pw = f.elements.pw.value, bad = pwProblem(pw, f.elements.pw2.value);
+  if (bad) { toast(bad, true); return; }
+  const list = users(), u = list.find((x) => x.id === id);
+  if (!u || u.pw) { f.hidden = true; return; }
+  u.pw = await makePw(pw);
+  saveUsers(list);
+  f.reset(); f.hidden = true;
+  sessionStorage.setItem(K.session, id);
+  toast('내 비밀번호를 정했습니다. 다음부터 이 비밀번호로 로그인하세요.');
   openHome();
 });
 

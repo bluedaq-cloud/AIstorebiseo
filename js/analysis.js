@@ -95,10 +95,16 @@ export function analyze(tables, settings = {}) {
       if (!va && !vb) continue;
       rows.push({ hour: h, a: va, b: vb, change: pct(vb, va), shareA: va / totA });
     }
+    const totB = sum(rows, (r) => r.b);
+    rows.forEach((r) => { r.shareB = totB ? r.b / totB : 0; r.share = r.shareB; });
     const main = rows.filter((r) => r.shareA >= 0.01);
     const sorted = [...main].sort((x, y) => x.change - y.change);
-    hourly = { from: a, to: b, rows, main, worst: sorted.slice(0, 3), best: sorted.slice(-2).reverse(),
-      peak: [...rows].sort((x, y) => y.b - x.b)[0], excluded: rows.filter((r) => r.shareA < 0.01).map((r) => r.hour) };
+    const all = pct(totB, totA);
+    // 모든 시간이 전체와 3%p 안에서 같이 움직였으면 '모양은 그대로'
+    const flat = main.every((r) => Math.abs(r.change - all) < 0.03);
+    hourly = { from: a, to: b, rows, main, worst: sorted.slice(0, 3), best: sorted.slice(-2).reverse(), all, flat,
+      peak: [...rows].sort((x, y) => y.b - x.b)[0], top3: [...rows].sort((x, y) => y.b - x.b).slice(0, 3),
+      excluded: rows.filter((r) => r.shareA < 0.01).map((r) => r.hour) };
   }
 
   // ── 1부: 구역·카테고리·상품 ──────────────────────────────
@@ -208,6 +214,56 @@ export function analyze(tables, settings = {}) {
   const coreBT = backtest((d) => coreRow(d), coreNames);
   const detBT = detail ? backtest((d) => detRow(d), detNames) : null;
   const coreFit = mape(days.map((d) => d.sales), fittedWon);
+
+  // ── 다른 요인 찾기 — 설명력(R²)이 낮을 때, 자료 안에서 매출과 함께 움직이는 변수를 하나씩 넣어 본다 ──
+  // 예측에는 넣지 않는다(점검용). 여러 변수를 한꺼번에 시험하므로 우연히 걸린 것이 있을 수 있다.
+  let factors = null;
+  if (core.r2 < 0.3) {
+    const base = days.map((d) => coreRow(d));
+    const idx = Object.fromEntries(days.map((d, i) => [d.date, i]));
+    const dom = (d) => +d.date.slice(8);
+    const lagRes = (k) => days.map((d) => { const j = idx[addDays(d.date, -k)]; return j == null ? null : core.resid[j]; });
+    const cands = [
+      ...[1, 2, 3, 4, 5, 6, 0].map((w) => ({ name: `${WEEKDAYS[w]}요일`, kind: 'dummy', group: '달력', x: days.map((d) => (d.dow === w ? 1 : 0)) })),
+      { name: '월급날 무렵(25일~말일)', kind: 'dummy', group: '달력', x: days.map((d) => (dom(d) >= 25 ? 1 : 0)) },
+      { name: '월초(1~5일)', kind: 'dummy', group: '달력', x: days.map((d) => (dom(d) <= 5 ? 1 : 0)) },
+      { name: '쉬는 날 전날', kind: 'dummy', group: '달력', x: days.map((d) => (!d.rest && cal.isRestDay(addDays(d.date, 1)) ? 1 : 0)) },
+      { name: '전날 매출이 예상보다 높았나', kind: 'lag', group: '흐름', x: lagRes(1) },
+      { name: '지난주 같은 요일이 예상보다 높았나', kind: 'lag', group: '흐름', x: lagRes(7) },
+    ];
+    if (days.some((d) => d.discount > 0)) cands.push({ name: '그날 할인율', kind: 'rate', group: '할인', x: days.map((d) => (d.discount != null ? d.discount / (d.sales + d.discount) : null)) });
+    const rows = cands.map((c) => {
+      const ok = c.x.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0);
+      const xs = ok.map((i) => c.x[i]);
+      if (ok.length < 20 || new Set(xs).size < 2 || (c.kind === 'dummy' && sum(xs) < 3)) return null;
+      const yy = ok.map((i) => y[i]);
+      const m0 = ols(ok.map((i) => base[i]), yy, coreNames), m1 = ols(ok.map((i) => [...base[i], c.x[i]]), yy, [...coreNames, c.name]);
+      if (!m0 || !m1) return null;
+      const cf = m1.coefs.at(-1);
+      const gain = m1.r2 - m0.r2;
+      return { ...c, x: undefined, n: ok.length, r: pearson(xs, ok.map((i) => core.resid[i])), b: cf.b, p: cf.p, gain,
+        effect: c.kind === 'dummy' ? Math.exp(cf.b) - 1 : null,
+        level: cf.p < 0.05 && gain >= 0.02 ? 'yes' : cf.p < 0.1 ? 'weak' : 'no' };
+    }).filter(Boolean).sort((a, b) => b.gain - a.gain);
+    // 관련 있는 달력 변수를 모두 넣은 확장 모델 (흐름 변수는 앞날 값을 모르므로 뺀다)
+    const pick = rows.filter((r) => r.level === 'yes' && r.group !== '흐름' && r.kind !== 'rate');
+    let ext = null;
+    if (pick.length) {
+      const X = pick.map((r) => cands.find((c) => c.name === r.name).x);
+      const m = ols(days.map((d, i) => [...base[i], ...X.map((x) => x[i])]), y, [...coreNames, ...pick.map((r) => r.name)]);
+      if (m) ext = { names: pick.map((r) => r.name), r2: m.r2, adjR2: m.adjR2 };
+    }
+    // 매출 = 주문건수 × 객단가: 하루 매출이 오르내리는 몫이 어디서 오나 (로그 분산 분해)
+    let split = null;
+    const od = days.filter((d) => d.orders > 0);
+    if (od.length >= 20) {
+      const ly = od.map((d) => Math.log(d.sales)), lo = od.map((d) => Math.log(d.orders));
+      const mean = (a) => sum(a) / a.length, my = mean(ly), mo = mean(lo);
+      const vy = sum(ly, (v) => (v - my) ** 2), cov = sum(ly.map((v, i) => (v - my) * (lo[i] - mo)));
+      if (vy > 0) split = { orders: cov / vy, ticket: 1 - cov / vy };
+    }
+    factors = { r2: core.r2, rows, ext, split, n: days.length };
+  }
 
   // 예측: 마지막 달 다음 3개월, 시나리오 3개 (추세: 보수 그대로 / 기준 절반 / 낙관 멈춤)
   const fMonths = [1, 2, 3].map((i) => nextMonth(last.slice(0, 7), i)); // 마지막 자료 달의 다음 3개월
@@ -352,7 +408,7 @@ export function analyze(tables, settings = {}) {
       hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
     months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
     hourly, products, channels, unusual, retail, night, longFlow, hasDiscount: daily.some((d) => 'discount' in d),
-    model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac },
+    model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac, factors },
     forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
       peaks, vacStarts, lowMonth, highMonth, daily4 },
   };

@@ -64,6 +64,13 @@
         <button type="submit">로그인</button>
         <p id="issued" class="issued" hidden></p>
       </form>
+      <form id="setpw-form" class="card" hidden>
+        <h2>내 비밀번호 정하기</h2>
+        <p class="small"><b class="setpw-id"></b> 아이디는 예전 공통 비밀번호로 만든 계정입니다. 이제부터 쓸 비밀번호를 정해 주세요.</p>
+        <label>새 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+        <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
+        <button type="submit">정하고 들어가기</button>
+      </form>
       <form id="signup-form" class="card">
         <h2>시범 가입 <small>매장 구분만 고르면 됩니다</small></h2>
         <fieldset class="seg"><legend>매장 구분</legend>
@@ -75,10 +82,16 @@
         <label>매장명 <small>(선택)</small> <input name="name" placeholder="예: 클과장 카페"></label>
         <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
         <label>지역 <small>(선택 · 홍보글 해시태그에 씀)</small> <input name="region" placeholder="예: 서울 성동구"></label>
+        <label>시범 참여 코드 <small>(안내받은 코드 · 가입할 때 한 번만)</small> <input name="code" type="password" autocomplete="off" required></label>
+        <div class="grid2">
+          <label>내 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
+          <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
+        </div>
         <button type="submit">가입하고 아이디 받기</button>
         <div class="notice small">
           <b>시범 계정 안내</b>
-          <p>로그인은 안내받은 <b>시범 공통 비밀번호</b>로 합니다. 같은 컴퓨터·브라우저를 쓰는 다른 사람도 이 아이디로 들어올 수 있으니 <b>공용 PC에서는 쓰지 마시고</b>, 다 쓴 뒤에는 '저장된 자료 지우기'를 눌러 주세요.</p>
+          <p>아이디는 클과장이 정해 드리고, <b>비밀번호는 직접 정합니다</b>. 비밀번호는 그대로 저장하지 않고 풀 수 없게 바꾼 값만 이 브라우저에 둡니다. 다른 사이트와 같은 비밀번호는 쓰지 마세요.</p>
+          <p>서버가 없어 <b>비밀번호를 잊으면 찾을 수 없습니다</b>. 이때는 브라우저의 이 사이트 자료를 지우고 다시 가입해 주세요. 공용 PC에서는 쓰지 마시고, 다 쓴 뒤에는 '저장된 자료 지우기'를 눌러 주세요.</p>
           <p>가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
         </div>
         <p class="muted small">아이디는 이 브라우저에서 가입한 순서대로 test01, test02 …로 정해집니다.</p>

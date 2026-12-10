@@ -8,7 +8,8 @@ const 억 = (v) => (Math.abs(v) >= 1e8 ? `${(v / 1e8).toFixed(2).replace(/0$/, '
 const 만 = (v) => `${Math.round(v / 1e4).toLocaleString()}만`;
 const 백만 = (v) => (v / 1e6).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const 원 = (v) => (v == null ? '-' : Math.round(v).toLocaleString());
-const P = (v, d = 1) => (v == null || !isFinite(v) ? '-' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(d)}%`);
+// 반올림해 0이 되는 값은 '-0%'가 아니라 '0%'
+const P = (v, d = 1) => { if (v == null || !isFinite(v)) return '-'; const s = (v * 100).toFixed(d); return +s === 0 ? `${(0).toFixed(d)}%` : `${v > 0 ? '+' : ''}${s}%`; };
 const P0 = (v) => P(v, 0);
 const 배 = (v) => `×${v.toFixed(2)}`;
 const mlabel = (ym) => (String(ym).includes('~') ? `${+ym.slice(5, 7)}~${+ym.slice(-2)}월` : `${+ym.slice(5)}월`);
@@ -62,7 +63,7 @@ function bars(items, { h = 180, unit = (v) => 백만(v), color = 'var(--blue)', 
 
 // 증감 막대 (가로 0 기준). items: [{label, value(비율)}]
 function changeBars(items, note = '') {
-  const W = 640, rowH = 22, h = items.length * rowH + 16, mid = 330, scale = 280 / Math.max(0.01, ...items.map((i) => Math.abs(i.value)));
+  const W = 640, rowH = 22, h = items.length * rowH + 16, mid = 330, scale = 280 / Math.max(0.1, ...items.map((i) => Math.abs(i.value)));
   const g = items.map((it, i) => {
     const y = 8 + i * rowH, w = Math.abs(it.value) * scale, neg = it.value < 0;
     return `<g><text x="${mid - 8 - (neg ? w : 0)}" y="${y + 15}" text-anchor="end" class="bl">${esc(it.label)}</text>
@@ -104,7 +105,7 @@ export function renderReport(r, ctx) {
   }
   const sum2 = `${mlabel(M[0].month)}~${mlabel(M[M.length - 1].month)} 실매출 ${억(F.pastTotal)}. ${M.map((m) => `${mlabel(m.month)} ${억(m.sales).replace(' 원', '')}`).join(' → ')}${M.length > 1 ? `으로 ${P0(lM.sales / fM.sales - 1)} ${down ? '줄었습니다' : '늘었습니다'}` : ''}.${cause}`;
   const sum3 = weakFit
-    ? `이 매장은 <b>쉬는 날과 평일의 매출 차이가 작습니다</b>(휴일은 평일의 약 ${holX.toFixed(1)}배). 휴일·방학·추세로는 하루 매출 변동의 ${Math.round(core.r2 * 100)}%만 설명되므로, 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오. 날씨·행사·배달 같은 다른 요인이 더 클 수 있습니다.`
+    ? `이 매장은 <b>쉬는 날과 평일의 매출 차이가 작습니다</b>(휴일은 평일의 약 ${holX.toFixed(1)}배). 휴일·방학·추세로는 하루 매출 변동의 ${Math.round(core.r2 * 100)}%만 설명되므로, 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오. 날씨·행사·배달 같은 다른 요인이 더 클 수 있습니다.${md.factors ? ' <a href="#s-factors">다른 요인 찾기 →</a>' : ''}`
     : `매출을 움직이는 변수는 <b>'쉬는 날'</b>입니다. 휴일(토·일·공휴일)은 평일의 약 ${holX.toFixed(1)}배${vac ? `, 방학 기간은 매출을 약 ${Math.round((vacX - 1) * 100)}% 끌어올립니다` : '입니다'}. 이 변수들만으로 일매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.`;
   const hi = F.highMonth, lo = F.lowMonth;
   const sum4 = `${mlabel(hi.month)}이 가장 높고(${억(hi.기준)}, 휴일 ${hi.weekend + hi.pubWeekday}일${hi.pubWeekday ? ` · 평일 공휴일 ${hi.pubWeekday}일` : ''}), ${mlabel(lo.month)}이 저점(${억(lo.기준)}, 휴일 ${lo.weekend + lo.pubWeekday}일)일 가능성이 큽니다.${F.vacStarts.length ? ` ${F.vacStarts.map(dlabel).join(', ')}부터는 방학 효과가 붙습니다.` : ''}`;
@@ -155,6 +156,25 @@ export function renderReport(r, ctx) {
   const dowRows = [1, 2, 3, 4, 5, 6, 0].map((i) => r.byDow[i]).map((d) => [d.name, 만(d.avg), d.ratio ? `${d.ratio.toFixed(2)}배` : '-', ...(noOrders ? [] : [Math.round(d.orders).toLocaleString(), 원(d.ticket)])]);
   const pubNote = r.pubDays.length ? `평일에 걸린 공휴일: ${r.pubDays.map((p) => `${dlabelW(p.date)} ${esc(p.name)} ${만(p.sales)}원(평소 같은 요일의 ${p.ratio.toFixed(1)}배)`).join(' · ')}.` : '';
 
+  // 설명력이 낮을 때: 자료 안의 다른 변수 점검
+  let factorHtml = '';
+  const FX = md.factors;
+  if (FX) {
+    const lv = { yes: '함께 움직임', weak: '약함', no: '관련 없음' };
+    const mean = (x) => (x.effect != null ? `그날 매출이 모델 예상보다 ${P0(x.effect)}` : x.kind === 'rate' ? `할인율이 높은 날 매출이 ${x.b > 0 ? '높음' : '낮음'}` : `${x.b > 0 ? '높으면 오늘도 높은 편' : '높으면 오늘은 낮은 편'}`);
+    const hits = FX.rows.filter((x) => x.level === 'yes');
+    const sp = FX.split;
+    factorHtml = `<h3 id="s-factors">설명력이 낮을 때 — 다른 요인 찾기</h3>
+      <p>휴일·${vac ? '방학·' : ''}추세로는 하루 매출 변동의 <b>${Math.round(FX.r2 * 100)}%</b>만 설명됩니다. 그래서 올린 자료 안에서 매출과 함께 움직이는 변수를 하나씩 더 넣어 봤습니다(예측에는 넣지 않은 점검용).</p>
+      ${sp ? `<p><b>매출 = 손님 수 × 객단가</b>로 나눠 보면, 하루 매출이 오르내리는 몫${sp.orders >= 0.97 ? '은 <b>거의 모두 손님 수(주문건수)</b>에서 오고 객단가는 거의 그대로입니다.' : `의 약 <b>${Math.round(Math.max(0, sp.orders) * 100)}%는 손님 수(주문건수)</b>, ${Math.round(Math.max(0, Math.min(1, sp.ticket)) * 100)}%는 객단가에서 옵니다.`}${sp.orders >= 0.6 ? ' 손님 수를 움직이는 바깥 요인(날씨·행사·주변 일정)을 찾는 것이 먼저입니다.' : sp.ticket >= 0.6 ? ' 한 번에 사는 양·상품 구성이 날마다 달라지는 것이 큽니다.' : ''}</p>` : ''}
+      ${table(['변수', '함께 움직임(r)', '넣으면 늘어나는 R²', 'p값', '판정', '뜻'], FX.rows.map((x) => [esc(x.name), x.r.toFixed(2), `+${(x.gain * 100).toFixed(1)}%p`, x.p < 0.001 ? '<0.001' : x.p.toFixed(3), lv[x.level], mean(x)]))}
+      <p>${hits.length
+        ? `<b>${hits.map((x) => esc(x.name)).join(', ')}</b>${josa(hits.at(-1).name, '이', '가')} 매출과 함께 움직였습니다.${FX.ext ? ` 이 달력 변수를 모두 넣으면 R²가 ${Math.round(FX.r2 * 100)}% → <b>${Math.round(FX.ext.r2 * 100)}%</b>가 됩니다.` : ''} 여러 변수를 한꺼번에 시험했으므로 우연히 걸린 것이 있을 수 있습니다 — 다음 달 자료에서도 같으면 예측 변수로 넣을 후보입니다.`
+        : '올린 자료 안의 달력·흐름 변수 가운데 뚜렷하게 함께 움직이는 것은 없었습니다. 하루 매출은 자료 밖의 요인에 더 좌우되는 것으로 보입니다.'}
+      ${FX.rows.some((x) => x.group === '흐름' && x.level === 'yes') ? ' 전날·지난주 흐름이 이어지는 것은 날씨나 주변 행사처럼 며칠씩 이어지는 바깥 요인이 있다는 신호일 수 있습니다.' : ''}</p>
+      <p class="note"><b>자료 밖에서 확인할 것</b>: 날씨(기온·비·눈), 주변 행사·학교 일정, ${retail ? '입고일·결품(품절)·마감 할인 날짜' : '단체 예약·배달 행사 날짜'}. 날짜별로 적어 두면 다음 리포트에서 같은 방법으로 함께 움직이는지 확인할 수 있습니다.</p>`;
+  }
+
   let hourHtml = '';
   if (r.hourly && r.hourly.single) {
     const H = r.hourly;
@@ -163,9 +183,20 @@ export function renderReport(r, ctx) {
       ${bars(H.rows.filter((x) => x.share >= 0.01).map((x) => ({ label: `${x.hour}시`, value: x.b })), { note: '시간대별 매출 · 비중 1% 미만 시간 제외' })}`;
   } else if (r.hourly) {
     const H = r.hourly;
-    hourHtml = `<h3>시간대 변화 (${mlabel(H.from)} → ${mlabel(H.to)})</h3>
-      <p>${mlabel(H.from)} 대비 ${mlabel(H.to)}에 ${H.worst.map((w) => `<b>${w.hour}시 ${P0(w.change)}</b>`).join(', ')}로 가장 많이 줄었고, ${H.best.map((w) => `${w.hour}시 ${P0(w.change)}`).join(', ')}는 비교적 버텼습니다. 가장 매출이 큰 시간은 ${H.peak.hour}시입니다.</p>
-      ${changeBars(H.main.map((x) => ({ label: `${x.hour}시`, value: x.change })), `시간대별 상품매출 합계 기준${H.excluded.length ? ` · 매출 비중 1% 미만 시간(${H.excluded.map((h) => h + '시').join(', ')}) 제외` : ''}`)}`;
+    const t3 = H.top3 || [H.peak];
+    const nightTxt = retail && r.night ? ` 밤 22시~아침 6시 매출이 ${Math.round(r.night.share * 100)}%입니다.${r.night.quietHour != null ? ` 낮 시간 중 가장 한산한 때는 ${r.night.quietHour}시라 보충·청소에 알맞습니다.` : ''}` : '';
+    const dist = `<p>${mlabel(H.to)} 매출이 가장 큰 시간은 ${t3.map((x) => `<b>${x.hour}시</b>(${(x.share * 100).toFixed(1)}%)`).join(', ')}입니다.${nightTxt}</p>
+      ${bars(H.rows.filter((x) => x.share >= 0.01).map((x) => ({ label: `${x.hour}시`, value: x.b })), { note: `${mlabel(H.to)} 시간대별 매출 · 비중 1% 미만 시간 제외` })}`;
+    const declining = H.worst.every((w) => w.change < -0.05) && H.best.every((w) => w.change < 0.03);   // 다 같이 줄 때만 "버텼다"
+    const chgTxt = H.flat
+      ? `${mlabel(H.from)} 대비 ${mlabel(H.to)} 시간대 매출은 모든 시간이 전체(${P0(H.all)})와 비슷하게 움직였습니다. 하루 중 매출이 몰리는 모양은 그대로입니다.`
+      : declining
+        ? `${mlabel(H.from)} 대비 ${mlabel(H.to)}에 ${H.worst.map((w) => `<b>${w.hour}시 ${P0(w.change)}</b>`).join(', ')}로 가장 많이 줄었고, ${H.best.map((w) => `${w.hour}시 ${P0(w.change)}`).join(', ')}는 비교적 버텼습니다. 가장 매출이 큰 시간은 ${H.peak.hour}시입니다.`
+        : `${mlabel(H.from)} 대비 ${mlabel(H.to)} 전체 시간대 매출은 ${P0(H.all)}입니다. 전체보다 약했던 시간은 ${H.worst.map((w) => `<b>${w.hour}시 ${P0(w.change)}</b>`).join(', ')}, 강했던 시간은 ${H.best.map((w) => `${w.hour}시 ${P0(w.change)}`).join(', ')}입니다. 가장 매출이 큰 시간은 ${H.peak.hour}시입니다.`;
+    hourHtml = `<h3>시간대별 매출 (${mlabel(H.to)})</h3>${dist}
+      <h3>시간대 변화 (${mlabel(H.from)} → ${mlabel(H.to)})</h3>
+      <p>${chgTxt}</p>
+      ${H.flat ? '' : changeBars(H.main.map((x) => ({ label: `${x.hour}시`, value: x.change })), `시간대별 상품매출 합계 기준${H.excluded.length ? ` · 매출 비중 1% 미만 시간(${H.excluded.map((h) => h + '시').join(', ')}) 제외` : ''}`)}`;
   }
 
   let prodHtml = '';
@@ -424,6 +455,7 @@ export function renderReport(r, ctx) {
       <p>${btText}</p>
       <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</p>
     </details>
+    ${factorHtml}
 
     <h3 id="s-d4">앞으로 4주 날짜별 예측 <small>${dlabel(D.from)}~${dlabel(D.to)}</small></h3>
     <p>${D.model === '세부' ? '토·일·금·공휴일을 따로 보는 세부 모델' : '휴일·방학·추세 모델'}로 계산했습니다(2주 검증에서 더 잘 맞힌 모델${D.bt ? `, 하루 평균 ${(D.bt.mape * 100).toFixed(0)}% 차이` : ''}). 근무표·발주에 쓰세요. 칸 아래 작은 숫자는 하루 매출이 대략 10번 중 8번 들어오는 범위입니다.</p>
