@@ -2,14 +2,14 @@
 //                         → [서비스 2] 리포트가 넘긴 홍보 기회 → 게시글 초안 (리포트를 받아야 열림)
 // 모든 정보는 이 브라우저(localStorage)에만 저장한다. 서버로 보내는 것은 없다.
 
-import { loadFiles } from './adapters.js';
-import { analyze } from './analysis.js';
-import { renderReport } from './report.js';
-import { DEFAULT_VACATIONS } from './calendar.js';
-import { demoTables, DEMO_STORES } from './demo.js';
-import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js';
-import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js';
-import { mergeData, slimData, monthCoverage } from './store.js';
+import { loadFiles } from './adapters.js?v=20261210d';
+import { analyze } from './analysis.js?v=20261210d';
+import { renderReport } from './report.js?v=20261210d';
+import { DEFAULT_VACATIONS } from './calendar.js?v=20261210d';
+import { demoTables, DEMO_STORES } from './demo.js?v=20261210d';
+import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js?v=20261210d';
+import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js?v=20261210d';
+import { mergeData, slimData, monthCoverage } from './store.js?v=20261210d';
 
 // 시범 참여 코드(가입할 때만, 예전 계정은 첫 로그인 때 한 번)의 SHA-256 값 (원문은 저장소에 두지 않는다)
 const PW_HASH = '2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8';

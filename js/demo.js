@@ -4,7 +4,7 @@
 // 그 앞 9개월은 월별현황(월 합계)만 둔다 — 월 회귀(상품할인 중·휴일 수·방학 일수)를 보여 주기 위해.
 // 소매 예시는 일별 자료 4개월 전부터 상품할인(할인 전 매출의 약 15%)을 시작해 매출이 약 20% 오른 가상 매장이다.
 
-import { makeCalendar, addDays, daysInMonth, dow, nextMonth } from './calendar.js';
+import { makeCalendar, addDays, daysInMonth, dow, nextMonth } from './calendar.js?v=20261210d';
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }

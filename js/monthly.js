@@ -2,8 +2,8 @@
 // 날짜별 예측은 할 수 없으므로: 월 흐름 · 할인과 매출 · 명절 달 · 상품(새로 자리 잡은 상품·줄어든 상품)
 // · 보충 기준 · 다음 3개월 범위를 보여 준다. 숫자는 모두 여기서 계산하고, 문장은 그 숫자로만 쓴다.
 
-import { makeCalendar, daysInMonth, nextMonth } from './calendar.js';
-import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js';
+import { makeCalendar, daysInMonth, nextMonth } from './calendar.js?v=20261210d';
+import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js?v=20261210d';
 
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const avg = (a, f) => (a.length ? sum(a, f) / a.length : 0);

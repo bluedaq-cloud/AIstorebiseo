@@ -1,8 +1,8 @@
 // 분석 — 표준 표 + 달력 → 리포트에 들어갈 모든 숫자. (문장은 report.js)
 // 같은 자료·같은 설정이면 언제나 같은 결과가 나온다.
 
-import { makeCalendar, toDate, dow, addDays, daysInMonth, nextMonth, WEEKDAYS } from './calendar.js';
-import { ols, mape, pearson } from './stats.js';
+import { makeCalendar, toDate, dow, addDays, daysInMonth, nextMonth, WEEKDAYS } from './calendar.js?v=20261210d';
+import { ols, mape, pearson } from './stats.js?v=20261210d';
 
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const avg = (a, f) => (a.length ? sum(a, f) / a.length : 0);
@@ -399,7 +399,8 @@ export function analyze(tables, settings = {}) {
   regF.forEach((f) => { f.vsLast = pct(f.기준, lastM.sales); });
   const fTotals = { 보수: total(coreF, '보수'), 기준: total(coreF, '기준'), 낙관: total(coreF, '낙관') };
   const monthModelOut = MM ? { names: MM.names, n: MM.n, from: MM.from, to: MM.to, promoNow: MM.promoNow, r2: MM.m.r2, adjR2: MM.m.adjR2, F: MM.m.F, Fp: MM.m.Fp, df: MM.m.df, k: MM.m.k,
-    coefs: MM.m.coefs.slice(1).map((c) => ({ name: c.name, b: c.b, p: c.p, lo: c.lo, hi: c.hi })) } : null;
+    b0: MM.m.coefs[0].b, dw: MM.m.dw, bg: MM.m.bg, jb: MM.m.jb, bp: MM.m.bp, hacLag: MM.m.hac?.lag,
+    coefs: MM.m.coefs.slice(1).map((c, i) => ({ name: c.name, b: c.b, se: c.se, t: c.t, p: c.p, lo: c.lo, hi: c.hi, hacP: MM.m.hac?.coefs[i + 1]?.p })) } : null;
   const twoLevel = { method: MM ? '월 회귀' : '직전 달 요일 평균', pattern: fullMonths.length ? lastM.month : null, flowG, prevMonth: prevFull?.month || null,
     monthModel: monthModelOut, nMonths: mSeries.length, bt: twoBT, allocSig, typeMeans: tmLast };
   const pastTotal = sum(months, (m) => m.sales);

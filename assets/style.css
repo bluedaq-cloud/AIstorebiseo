@@ -63,6 +63,7 @@ details.step[open] summary::after { content: '닫기 ▴'; }
 /* 리포트 */
 .rp-bar { display: flex; justify-content: space-between; margin-bottom: 14px; }
 .rp-bottom { margin: 18px 0 0; }
+#report-slot h4 { margin: 16px 0 6px; font-size: 15px; color: var(--navy); }
 .report { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 34px 38px; }
 .rp-kicker { color: var(--orange); font-weight: 700; font-size: 13px; letter-spacing: .04em; }
 .report h1 { margin: 4px 0 6px; font-size: 26px; color: var(--navy); }

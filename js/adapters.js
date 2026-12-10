@@ -10,7 +10,7 @@
 //
 // 법인명·사업자번호 열은 읽지 않는다 (저장·표시하지 않음).
 
-import { readXlsx, readCsv } from './xlsx.js';
+import { readXlsx, readCsv } from './xlsx.js?v=20261210d';
 
 // 열 이름 대응표: 표준 이름 → 양식별로 쓰이는 이름들 (공백 무시 비교)
 export const SYN = {

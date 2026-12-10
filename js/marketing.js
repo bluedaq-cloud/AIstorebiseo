@@ -4,7 +4,7 @@
 //       매출 숫자는 손님이 보는 글에 쓰지 않는다. 게시는 점주가 한다.
 // 지금은 정해진 문장 틀로 만든다. 클과장 클라우드 AI를 연결하면 이 부분만 바뀐다.
 
-import { WEEKDAYS, dow, addDays, daysInMonth, makeCalendar } from './calendar.js';
+import { WEEKDAYS, dow, addDays, daysInMonth, makeCalendar } from './calendar.js?v=20261210d';
 
 export const BANNED = ['보장', '확실', '100%', '무조건', '최고', '대박', '후회'];
 
