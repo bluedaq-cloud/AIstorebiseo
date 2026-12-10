@@ -269,3 +269,11 @@ details.trial ul { margin: 8px 0 0; padding-left: 18px; }
 }
 .o-card p.big { font-size: 22px; margin: 4px 0 6px; }
 .o-card p.big small { font-size: 13px; color: var(--muted); margin-left: 6px; }
+
+/* 가입: 아이디 사용 가능 확인 */
+.id-row { display: flex; gap: 8px; align-items: stretch; }
+.id-row input { flex: 1; min-width: 0; }
+.id-row button { white-space: nowrap; flex: none; }
+.id-msg { margin: 4px 0 10px; min-height: 1.2em; font-weight: 600; }
+.id-msg.ok { color: #1a7f45; }
+.id-msg.bad { color: #c0392b; }

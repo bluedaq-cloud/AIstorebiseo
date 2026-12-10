@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>AI 매장비서 클과장 — 무료 시범</title>
-<link rel="stylesheet" href="assets/style.css?v=20261210">
+<link rel="stylesheet" href="assets/style.css?v=20261210b">
 </head>
 <body>
 <header class="top">
@@ -83,7 +83,12 @@
         <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
         <label>지역 <small>(선택 · 홍보글 해시태그에 씀)</small> <input name="region" placeholder="예: 서울 성동구"></label>
         <label>시범 참여 코드 <small>(안내받은 코드 · 가입할 때 한 번만)</small> <input name="code" type="password" autocomplete="off" required></label>
-        <label>내 아이디 <small>(8~20자 · 영문 소문자로 시작, 영문·숫자·. _ -)</small> <input name="id" minlength="8" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="예: daon2024store" required></label>
+        <label for="su-id">내 아이디 <small>(8~20자 · 영문 소문자로 시작, 영문·숫자·. _ -)</small></label>
+        <div class="id-row">
+          <input id="su-id" name="id" minlength="8" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="예: daon2024store" required aria-describedby="id-msg">
+          <button type="button" id="id-check" class="ghost">사용 가능 확인</button>
+        </div>
+        <p id="id-msg" class="id-msg small" aria-live="polite"></p>
         <div class="grid2">
           <label>내 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
           <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>

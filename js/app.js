@@ -66,14 +66,31 @@ const RETAIL_RE = /편의|마트|슈퍼|무인|소매|반찬|정육|과일|청�
 const typeOf = (u) => u?.storeType || (RETAIL_RE.test(u?.industry || '') ? 'retail' : 'food');
 const TYPE_LABEL = { food: '외식 매장', retail: '소매 매장' };
 
+// 아이디 사용 가능 확인 — 통과한 아이디를 기억하고, 칸을 고치면 다시 확인하게 한다
+let idOk = '';
+function showIdCheck() {
+  const inp = $('#su-id'), msg = $('#id-msg');
+  const id = inp.value.trim().toLowerCase();
+  if (inp.value !== id) inp.value = id;
+  const bad = id ? idProblem(id) : '아이디를 적어 주세요.';
+  msg.textContent = bad ? `✗ ${bad}` : `✓ ${id} — 사용할 수 있는 아이디입니다.`;
+  msg.className = `id-msg small ${bad ? 'bad' : 'ok'}`;
+  idOk = bad ? '' : id;
+  return !bad;
+}
+$('#id-check').addEventListener('click', showIdCheck);
+$('#su-id').addEventListener('input', () => { idOk = ''; const m = $('#id-msg'); m.textContent = ''; m.className = 'id-msg small'; });
+$('#su-id').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); showIdCheck(); } });
+
 $('#signup-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
   // 시범 참여 코드(공통)는 가입할 때만 확인하고, 로그인은 각자 정한 비밀번호로 한다
   if ((await sha256(String(fd.get('code') || ''))) !== PW_HASH) { toast('시범 참여 코드가 맞지 않습니다.', true); return; }
   const id = String(fd.get('id') || '').trim().toLowerCase();
-  const badId = idProblem(id);
-  if (badId) { toast(badId, true); e.target.elements.id.focus(); return; }
+  if (idOk !== id) { toast("아이디 옆 '사용 가능 확인'을 눌러 주세요.", true); $('#su-id').focus(); return; }
+  const badId = idProblem(id);   // 확인한 뒤 다른 탭에서 같은 아이디로 가입했을 수 있어 한 번 더
+  if (badId) { idOk = ''; showIdCheck(); toast(badId, true); return; }
   const pw = String(fd.get('pw') || ''), bad = pwProblem(pw, String(fd.get('pw2') || ''));
   if (bad) { toast(bad, true); return; }
   if (pw.toLowerCase() === id) { toast('비밀번호를 아이디와 다르게 정해 주세요.', true); return; }
@@ -82,7 +99,7 @@ $('#signup-form').addEventListener('submit', async (e) => {
   const u = { id, ...f, storeType: fd.get('storeType') === 'retail' ? 'retail' : 'food', createdAt: new Date().toISOString(),
     settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] }, pw: await makePw(pw) };
   saveUsers([...users(), u]);
-  e.target.reset();
+  e.target.reset(); idOk = ''; $('#id-msg').textContent = ''; $('#id-msg').className = 'id-msg small';
   $('#issued').innerHTML = `<b>${id}</b> 아이디로 가입했습니다(${TYPE_LABEL[u.storeType]}). 방금 정한 <b>내 비밀번호</b>로 로그인하세요.`;
   $('#issued').hidden = false;
   $('#login-form [name=id]').value = id;
