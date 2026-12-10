@@ -59,7 +59,7 @@
     <div class="cards two">
       <form id="login-form" class="card">
         <h2>로그인</h2>
-        <label>아이디 <input name="id" placeholder="test01" autocomplete="username" required></label>
+        <label>아이디 <input name="id" placeholder="가입할 때 정한 아이디" autocomplete="username" required></label>
         <label>비밀번호 <input name="pw" type="password" autocomplete="current-password" required></label>
         <button type="submit">로그인</button>
         <p id="issued" class="issued" hidden></p>
@@ -83,18 +83,19 @@
         <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
         <label>지역 <small>(선택 · 홍보글 해시태그에 씀)</small> <input name="region" placeholder="예: 서울 성동구"></label>
         <label>시범 참여 코드 <small>(안내받은 코드 · 가입할 때 한 번만)</small> <input name="code" type="password" autocomplete="off" required></label>
+        <label>내 아이디 <small>(8~20자 · 영문 소문자로 시작, 영문·숫자·. _ -)</small> <input name="id" minlength="8" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="예: daon2024store" required></label>
         <div class="grid2">
           <label>내 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
           <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
         </div>
-        <button type="submit">가입하고 아이디 받기</button>
+        <button type="submit">가입하기</button>
         <div class="notice small">
           <b>시범 계정 안내</b>
-          <p>아이디는 클과장이 정해 드리고, <b>비밀번호는 직접 정합니다</b>. 비밀번호는 그대로 저장하지 않고 풀 수 없게 바꾼 값만 이 브라우저에 둡니다. 다른 사이트와 같은 비밀번호는 쓰지 마세요.</p>
+          <p><b>아이디와 비밀번호는 직접 정합니다</b>. 비밀번호는 그대로 저장하지 않고 풀 수 없게 바꾼 값만 이 브라우저에 둡니다. 다른 사이트와 같은 비밀번호는 쓰지 마세요.</p>
           <p>서버가 없어 <b>비밀번호를 잊으면 찾을 수 없습니다</b>. 이때는 브라우저의 이 사이트 자료를 지우고 다시 가입해 주세요. 공용 PC에서는 쓰지 마시고, 다 쓴 뒤에는 '저장된 자료 지우기'를 눌러 주세요.</p>
           <p>가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
         </div>
-        <p class="muted small">아이디는 이 브라우저에서 가입한 순서대로 test01, test02 …로 정해집니다.</p>
+        <p class="muted small">아이디는 이 브라우저 안에서만 겹치지 않으면 됩니다. 예전에 받은 test01 같은 아이디는 그대로 쓸 수 있습니다.</p>
       </form>
     </div>
   </section>

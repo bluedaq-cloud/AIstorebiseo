@@ -55,10 +55,11 @@ function toast(msg, bad = false) {
 }
 
 // ── 가입 ─────────────────────────────────────────────
-function nextId() {
-  const n = users().map((u) => +(/^test(\d+)$/.exec(u.id)?.[1] || 0)).reduce((a, b) => Math.max(a, b), 0) + 1;
-  return `test${String(n).padStart(2, '0')}`;
-}
+// 아이디: 매장이 직접 정한다. 영문 소문자로 시작, 영문 소문자·숫자·. _ - 로 8~20자 (대문자는 소문자로 바꿔 받음)
+const ID_RE = /^[a-z][a-z0-9._-]{7,19}$/;
+const idProblem = (id) => (id.length < 8 ? '아이디는 8자 이상으로 정해 주세요.' : id.length > 20 ? '아이디는 20자까지 쓸 수 있습니다.'
+  : !ID_RE.test(id) ? '아이디는 영문 소문자로 시작하고, 영문·숫자·. _ - 만 쓸 수 있습니다.'
+  : users().some((u) => u.id === id) ? '이 브라우저에 이미 있는 아이디입니다. 다른 아이디를 정해 주세요.' : '');
 
 // 매장 구분: food(외식) / retail(소매). 예전 계정은 업종 글자로 짐작한다.
 const RETAIL_RE = /편의|마트|슈퍼|무인|소매|반찬|정육|과일|청과|문구|잡화|약국|화장품|생활용품|밀키트|아이스크림/;
@@ -70,21 +71,24 @@ $('#signup-form').addEventListener('submit', async (e) => {
   const fd = new FormData(e.target);
   // 시범 참여 코드(공통)는 가입할 때만 확인하고, 로그인은 각자 정한 비밀번호로 한다
   if ((await sha256(String(fd.get('code') || ''))) !== PW_HASH) { toast('시범 참여 코드가 맞지 않습니다.', true); return; }
+  const id = String(fd.get('id') || '').trim().toLowerCase();
+  const badId = idProblem(id);
+  if (badId) { toast(badId, true); e.target.elements.id.focus(); return; }
   const pw = String(fd.get('pw') || ''), bad = pwProblem(pw, String(fd.get('pw2') || ''));
   if (bad) { toast(bad, true); return; }
+  if (pw.toLowerCase() === id) { toast('비밀번호를 아이디와 다르게 정해 주세요.', true); return; }
   // 연락처·주소는 받지 않는다. 매장명·업종·지역은 선택이며 이 브라우저에만 저장된다.
   const f = Object.fromEntries(['name', 'industry', 'region'].map((k) => [k, String(fd.get(k) || '').trim()]));
-  const id = nextId();
   const u = { id, ...f, storeType: fd.get('storeType') === 'retail' ? 'retail' : 'food', createdAt: new Date().toISOString(),
     settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] }, pw: await makePw(pw) };
   saveUsers([...users(), u]);
   e.target.reset();
-  $('#issued').innerHTML = `<b>${id}</b> 아이디가 만들어졌습니다(${TYPE_LABEL[u.storeType]}). 방금 정한 <b>내 비밀번호</b>로 로그인하세요.`;
+  $('#issued').innerHTML = `<b>${id}</b> 아이디로 가입했습니다(${TYPE_LABEL[u.storeType]}). 방금 정한 <b>내 비밀번호</b>로 로그인하세요.`;
   $('#issued').hidden = false;
   $('#login-form [name=id]').value = id;
   $('#login-form').scrollIntoView({ behavior: 'smooth', block: 'start' });   // 휴대폰에서는 로그인 칸이 위에 있다
   $('#login-form [name=pw]').focus({ preventScroll: true });
-  toast(`${id} 아이디가 만들어졌습니다. 이제 로그인하세요.`);
+  toast(`${id} 아이디로 가입했습니다. 이제 로그인하세요.`);
 });
 
 // ── 로그인 ───────────────────────────────────────────
