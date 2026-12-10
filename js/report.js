@@ -250,7 +250,17 @@ export function renderReport(r, ctx) {
   // ── 2부 ──
   const eq = `ln(실매출) = ${core.coefs[0].b.toFixed(3)} ${core.coefs.slice(1).map((c) => `${c.b >= 0 ? '+' : '−'} ${Math.abs(c.b).toFixed(3)}·${c.name}`).join(' ')}`;
   const defs = { 휴일: '토·일·공휴일 = 1', 방학: '방학 기간 = 1', 추세: `${dlabel(r.meta.first)}부터 경과 개월` };
-  const coefRows = core.coefs.slice(1).map((c) => [c.name, defs[c.name] || '', c.b.toFixed(3), c.name === '추세' ? `월 ${P(Math.exp(c.b) - 1)}` : `평일의 ${배(Math.exp(c.b))}`, `${c.lo.toFixed(3)} ~ ${c.hi.toFixed(3)}`, pv(c.p)]);
+  // 잔차가 이웃한 날끼리 이어지면(BG 검정 p<0.05) 보통 p값이 작게 나온다 → Newey-West 보정 p값을 함께 보여 준다
+  const AC = core.bg && core.bg.p < 0.05;
+  const hacP = (j) => core.hac?.coefs[j]?.p;
+  const coefRows = core.coefs.slice(1).map((c, i) => [c.name, defs[c.name] || '', c.b.toFixed(3), c.name === '추세' ? `월 ${P(Math.exp(c.b) - 1)}` : `평일의 ${배(Math.exp(c.b))}`, `${c.lo.toFixed(3)} ~ ${c.hi.toFixed(3)}`, pv(c.p),
+    ...(AC ? [`${pv(hacP(i + 1))}${hacP(i + 1) < 0.05 ? '' : ' (유의하지 않음)'}`] : [])]);
+  const sig = (p) => (p < 0.05 ? '유의함' : p < 0.1 ? '10% 수준에서만 유의' : '유의하지 않음');
+  const lost = AC ? core.coefs.slice(1).filter((c, i) => c.p < 0.05 && hacP(i + 1) >= 0.05).map((c) => c.name) : [];
+  const testHtml = `<p><b>유의성 검정.</b> 모델 전체: F(${core.k}, ${core.df}) = ${core.F.toFixed(2)}, p ${pv(core.Fp)} → <b>${sig(core.Fp)}</b>. 변수별: ${core.coefs.slice(1).map((c, i) => `${c.name} ${sig(AC ? hacP(i + 1) : c.p)}`).join(', ')}${AC ? '(보정 p값 기준)' : ''}.</p>
+      <p><b>잔차 점검.</b> 더빈-왓슨 ${core.dw.toFixed(2)}, Breusch-Godfrey 검정 p ${pv(core.bg?.p ?? 1)}${core.bg ? `(전날 잔차와의 관계 ${core.bg.rho.toFixed(2)})` : ''}. ${AC
+        ? `<b>이웃한 날의 오차가 이어져 있습니다</b> — 모델보다 잘 된 날 다음 날도 잘 되는 식입니다. 이러면 보통 p값이 실제보다 작게 나오므로, 표의 <b>보정 p값</b>(Newey-West, 시차 ${core.hac.lag}일)으로 판단하십시오.${lost.length ? ` 보정하면 <b>${lost.join(', ')}</b>${josa(lost.at(-1), '은', '는')} 5% 수준에서 유의하지 않습니다.` : ' 보정해도 5% 수준의 판단은 바뀌지 않습니다.'} 날씨·행사처럼 며칠씩 이어지는 요인이 모델 밖에 있다는 신호이기도 합니다.`
+        : '이웃한 날의 오차가 이어지지 않아 보통 p값을 그대로 써도 됩니다.'}</p>`;
   const bt = md.coreBT, dbt = md.detBT;
   const btText = bt ? `<b>검증.</b> ${dlabel(bt.trainTo)}까지만으로 모델을 만들고 ${dlabel(bt.from)}~${dlabel(bt.to)} 2주를 맞혀 봤습니다. 일별 평균 오차율(MAPE)은 ${(bt.mape * 100).toFixed(1)}%, 2주 합계는 실제보다 ${Math.abs(bt.sumErr * 100).toFixed(1)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 예측했습니다.${bt.sumErr > 0.03 ? ' 최근 하락이 모델의 추세보다 가팔랐다는 뜻이므로, <b>기준 시나리오는 낙관적일 수 있습니다</b>.' : bt.sumErr < -0.03 ? ' 최근 흐름이 모델보다 좋았다는 뜻이므로, 기준 시나리오는 보수적일 수 있습니다.' : ''}` : '';
   const fHol = r.forecast.months.flatMap((f) => f.holidays);
@@ -451,7 +461,8 @@ export function renderReport(r, ctx) {
     <details class="stat"><summary>통계 자세히 보기 — 회귀식·계수·신뢰구간</summary>
       <p>일별 실매출 ${core.n}일치에 회귀분석을 적용했습니다. 매출은 배수로 움직이므로 로그를 취해 추정했고, 변수 ${md.coreNames.length}개(${md.coreNames.join('·')})로 R² ${core.r2.toFixed(3)}(수정 R² ${core.adjR2.toFixed(3)})입니다.</p>
       <p class="eq">${eq}</p>
-      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], coefRows)}
+      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값', ...(AC ? ['보정 p값'] : [])], coefRows)}
+      ${testHtml}
       <p>${btText}</p>
       <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</p>
     </details>
@@ -503,7 +514,7 @@ export function renderReport(r, ctx) {
       <h3>결정계수(R²) 읽기</h3>
       <p>R² = 1 − SSE/SST = 1 − ${core.sse.toFixed(2)}/${core.sst.toFixed(2)} = ${core.r2.toFixed(3)}. 원 단위로 되돌려 계산하면 ${md.r2Won.toFixed(3)} — 하루 매출 변동의 ${Math.round(md.r2Won * 100)}%를 설명합니다.
       R²는 학습한 자료에 대한 적합도이지 예측 정확도가 아닙니다. 같은 모델의 하루 평균 오차율(MAPE)은 ${(md.coreFit * 100).toFixed(1)}%입니다.
-      F = ${core.F.toFixed(1)} (p ${pv(core.Fp)}), 더빈-왓슨 ${core.dw.toFixed(2)}(2에 가까울수록 좋음${core.dw < 1.5 ? ' — 잘 되는 주·안 되는 주가 묶여 있다는 신호' : ''}).</p>
+      F = ${core.F.toFixed(1)} (p ${pv(core.Fp)}), 더빈-왓슨 ${core.dw.toFixed(2)}(2에 가까울수록 좋음${AC ? ' — 이웃한 날의 오차가 이어져 있어 2부 표의 보정 p값으로 판단' : ''}).</p>
       <h3>모델 비교</h3>
       ${table(['모델', '변수 수', 'R²', '수정 R²', '2주 검증 MAPE', `${range} 기준 예측`], compRows)}
     </details>

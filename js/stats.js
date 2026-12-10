@@ -66,6 +66,20 @@ export function tCrit(df, alpha = 0.05) {
 }
 export function fPValue(F, d1, d2) { return ibeta(d2 / (d2 + d1 * F), d2 / 2, d1 / 2); }
 
+// 보조 회귀용: 계수와 R²만
+function olsCore(X, y) {
+  const n = y.length, Z = X.map((r) => [1, ...r]), p = Z[0].length;
+  const XtX = Array.from({ length: p }, () => Array(p).fill(0)), Xty = Array(p).fill(0);
+  for (let i = 0; i < n; i++) for (let a = 0; a < p; a++) { Xty[a] += Z[i][a] * y[i]; for (let b = 0; b < p; b++) XtX[a][b] += Z[i][a] * Z[i][b]; }
+  const inv = invert(XtX);
+  if (!inv) return null;
+  const beta = inv.map((r) => r.reduce((s, v, j) => s + v * Xty[j], 0));
+  const mean = y.reduce((s, v) => s + v, 0) / n;
+  let sse = 0, sst = 0;
+  for (let i = 0; i < n; i++) { const f = Z[i].reduce((s, v, j) => s + v * beta[j], 0); sse += (y[i] - f) ** 2; sst += (y[i] - mean) ** 2; }
+  return { beta, r2: sst ? 1 - sse / sst : 0 };
+}
+
 // 최소제곱 회귀. X: 설명변수 행렬(상수 열 없이), names: 변수 이름
 export function ols(X, y, names) {
   const n = y.length, k = names.length;
@@ -98,7 +112,29 @@ export function ols(X, y, names) {
   const F = ((sst - sse) / k) / s2;
   let dwNum = 0;
   for (let i = 1; i < n; i++) dwNum += (resid[i] - resid[i - 1]) ** 2;
-  return { n, k, df, coefs, beta, r2, adjR2: adj, sst, sse, ssr: sst - sse, F, Fp: fPValue(F, k, df), dw: dwNum / sse, resid, fitted,
+  // 잔차 자기상관 점검 (행이 날짜 순서라고 본다)
+  // ① Breusch-Godfrey(1차): 잔차를 설명변수 + 전날 잔차로 회귀, LM = n·R² ~ χ²(1)
+  let bg = null;
+  {
+    const auxX = Z.map((r, i) => [...r.slice(1), i ? resid[i - 1] : 0]);
+    const aux = olsCore(auxX, resid);
+    if (aux) { const lm = n * aux.r2; bg = { lm, p: fPValue(lm, 1, 1e7), rho: aux.beta[aux.beta.length - 1] }; }
+  }
+  // ② Newey-West(HAC) 표준오차: 이웃한 날 잔차가 이어져도 쓸 수 있는 표준오차. 시차 L = ⌊4(n/100)^(2/9)⌋
+  const L = Math.max(1, Math.floor(4 * (n / 100) ** (2 / 9)));
+  const Sm = Array.from({ length: p }, () => Array(p).fill(0));
+  for (let i = 0; i < n; i++) for (let a = 0; a < p; a++) for (let b = 0; b < p; b++) Sm[a][b] += resid[i] ** 2 * Z[i][a] * Z[i][b];
+  for (let l = 1; l <= L; l++) {
+    const w = 1 - l / (L + 1);
+    for (let i = l; i < n; i++) {
+      const ee = w * resid[i] * resid[i - l];
+      for (let a = 0; a < p; a++) for (let b = 0; b < p; b++) Sm[a][b] += ee * (Z[i][a] * Z[i - l][b] + Z[i - l][a] * Z[i][b]);
+    }
+  }
+  const V = inv.map((r) => Sm[0].map((_, j) => r.reduce((s, v, m) => s + v * Sm[m].reduce((t, u, q) => t + u * inv[q][j], 0), 0)));
+  const hac = { lag: L, coefs: beta.map((b, j) => { const se = Math.sqrt(Math.max(0, V[j][j]) * n / df); const t = b / se; return { name: coefs[j].name, se, t, p: tPValue(Math.abs(t), df) }; }) };
+
+  return { n, k, df, coefs, beta, r2, adjR2: adj, sst, sse, ssr: sst - sse, F, Fp: fPValue(F, k, df), dw: dwNum / sse, resid, fitted, bg, hac,
     smear: resid.reduce((s, e) => s + Math.exp(e), 0) / n,
     predict: (row) => beta[0] + row.reduce((s, v, j) => s + v * beta[j + 1], 0) };
 }
