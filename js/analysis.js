@@ -294,11 +294,109 @@ export function analyze(tables, settings = {}) {
       return out;
     });
   }
-  const coreF = forecast(core, (d, t) => coreRow(d, t));
+  const regF = forecast(core, (d, t) => coreRow(d, t));
   const detF = detail ? forecast(detail, (d, t) => detRow(d, t, true)) : null;
-  coreF.forEach((f) => { f.vsLast = pct(f.기준, lastM.sales); });
   const total = (F, k) => sum(F, (f) => f[k]);
+
+  // ── 2단계 예측 (기본) ─────────────────────────────────────
+  // ① 월 총액: 월 자료가 10개월 이상이면 월 회귀 ln(하루 평균 실매출) = 상품할인 중(할인율 3% 이상) + 휴일 수 (+ 방학 일수) → × 그 달 일수,
+  //    아니면 직전 달의 요일별 하루 평균 × 그 달 달력.
+  // ② 날짜 배분: 직전 달의 요일별 매출 비율로 월 총액을 날짜에 나눈다 (평일 공휴일은 따로, 직전 달에 없으면 일요일처럼).
+  // 시나리오: 기준 = ①, 보수·낙관 = ①·달력 기준·최근 흐름 지속(달력 보정한 전월 대비 증감) 가운데 가장 낮은·높은 값.
+  const typeOf = (date) => (cal.isPublicHoliday(date) && !cal.isWeekend(date) ? 'H' : String(dow(date)));
+  const monthDates = (m) => Array.from({ length: daysInMonth(m) }, (_, i) => `${m}-${String(i + 1).padStart(2, '0')}`);
+  const typeMeans = (ds) => {
+    const o = {};
+    for (const [k, v] of Object.entries(groupBy(ds.map((d) => ({ ty: typeOf(d.date), sales: d.sales })), 'ty'))) o[k] = avg(v, (x) => x.sales);
+    o.all = avg(ds, (d) => d.sales);
+    return o;
+  };
+  const wOf = (tm, date) => { const k = typeOf(date); return tm[k] ?? (k === 'H' ? tm['0'] : null) ?? tm.all; };
+  const calSum = (tm, m) => sum(monthDates(m), (d) => wOf(tm, d));
+  const restN = (m) => monthDates(m).filter((d) => cal.isRestDay(d)).length;
+  const vacN = (m) => monthDates(m).filter((d) => cal.isVacation(d)).length;
+  const daysIn = (m) => days.filter((d) => d.month === m);
+  // 월 자료: 월별 파일 + 일별 자료로 꽉 찬 달 (같은 달이면 일별 합계)
+  const mSeries = (() => {
+    const map = new Map();
+    for (const m of tables.monthly || []) if (m.sales > 0) {
+      const gross = m.gross > m.sales ? m.gross : m.sales + (m.discount || 0);
+      map.set(m.month, { month: m.month, sales: m.sales, rate: gross ? (m.discount || 0) / gross : 0 });
+    }
+    for (const m of fullMonths) map.set(m.month, { month: m.month, sales: m.sales, rate: m.discRate });
+    return [...map.values()].sort((a, b) => a.month.localeCompare(b.month));
+  })();
+  const PROMO = 0.03;
+  function monthModel(before) {
+    const S = mSeries.filter((m) => m.month < before);
+    if (S.length < 10) return null;
+    const feats = [['상품할인 중', (m) => (m.rate >= PROMO ? 1 : 0)], ['휴일 수', (m) => restN(m.month)], ...(hasVac ? [['방학 일수', (m) => vacN(m.month)]] : [])]
+      .filter(([, f]) => new Set(S.map(f)).size > 1);
+    if (!feats.length) return null;
+    const m = ols(S.map((x) => feats.map(([, f]) => f(x))), S.map((x) => Math.log(x.sales / daysInMonth(x.month))), feats.map(([n]) => n));
+    if (!m || m.df < 3) return null;
+    const lastS = S[S.length - 1];
+    const predict = (month) => Math.exp(m.predict(feats.map(([, f]) => f({ month, rate: lastS.rate })))) * m.smear * daysInMonth(month);
+    return { m, names: feats.map(([n]) => n), n: S.length, from: S[0].month, to: lastS.month, promoNow: lastS.rate >= PROMO, predict };
+  }
+  // 직전 달 요일 패턴: 꽉 찬 마지막 달 (없으면 마지막 28일)
+  const patDays = fullMonths.length ? daysIn(lastM.month) : days.slice(-28);
+  const tmLast = typeMeans(patDays);
+  const prevFull = fullMonths.length >= 2 ? fullMonths[fullMonths.length - 2] : null;
+  // 최근 흐름: 마지막 달 실제 ÷ (그 전 달 요일 평균 × 마지막 달 달력) − 1, ±30%로 제한
+  const flowG = prevFull ? Math.max(-0.3, Math.min(0.3, lastM.sales / calSum(typeMeans(daysIn(prevFull.month)), lastM.month) - 1)) : null;
+  const MM = monthModel(fMonths[0]);
+  const lvl = (m) => (MM ? MM.predict(m) : calSum(tmLast, m));
+  // 날짜 배분 오차(80% 범위용): 직전 달 패턴으로 마지막 달을 나눠 본 로그 오차의 표준편차. 못 하면 마지막 달 안에서 계산
+  const allocSig = (() => {
+    const err = (tm, ds) => { const W = ds.map((d) => wOf(tm, d.date)), S = sum(W), T = sum(ds, (d) => d.sales); return ds.map((d, i) => Math.log(d.sales / (T * W[i] / S))); };
+    const sd = (e, k = 0) => Math.sqrt(sum(e, (v) => v * v) / Math.max(1, e.length - k));
+    if (prevFull) return sd(err(typeMeans(daysIn(prevFull.month)), daysIn(lastM.month)));
+    return sd(err(tmLast, patDays), Object.keys(tmLast).length - 1);
+  })();
+  const twoF = fMonths.map((m, i) => {
+    const k = i + 1, base = lvl(m), cs = calSum(tmLast, m);
+    const cands = [base, cs, ...(flowG != null ? [cs * (1 + flowG) ** k] : [])];
+    const T = { 기준: base, 보수: Math.min(...cands), 낙관: Math.max(...cands) };
+    const out = { month: m, weekend: 0, pubWeekday: 0, holidays: [], vacDays: 0, adj: 1 };
+    const dayList = monthDates(m).map((date) => {
+      const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date) };
+      if (d.weekend) out.weekend++; else if (d.pub) { out.pubWeekday++; out.holidays.push({ date, name: cal.holiday(date).name }); }
+      if (d.vac) out.vacDays++;
+      const w = wOf(tmLast, date) / cs;
+      return { ...d, 기준: T.기준 * w, 보수: T.보수 * w, 낙관: T.낙관 * w };
+    });
+    Object.assign(out, T, { days: dayList, calBase: cs, flow: flowG != null ? cs * (1 + flowG) ** k : null });
+    out.restAvg = avg(dayList.filter((d) => d.rest), (d) => d.기준);
+    out.workAvg = avg(dayList.filter((d) => !d.rest), (d) => d.기준);
+    return out;
+  });
+  // 검증: 마지막 꽉 찬 달을 그 전 자료만으로 맞히기 — 2단계 vs 일별 회귀
+  let twoBT = null;
+  if (prevFull) {
+    const tgt = lastM.month, te = daysIn(tgt), tr = days.filter((d) => d.month < tgt);
+    const tmP = typeMeans(daysIn(prevFull.month)), csP = calSum(tmP, tgt);
+    const mmP = monthModel(tgt);
+    const act = te.map((d) => d.sales), A = sum(act);
+    const allocBy = (T) => te.map((d) => T * wOf(tmP, d.date) / csP);
+    const tot2 = mmP ? mmP.predict(tgt) : csP;
+    const p2 = allocBy(tot2);
+    const regPred = (rowFn, names) => {
+      const m = ols(tr.map((d) => rowFn(d)), tr.map((d) => Math.log(d.sales)), names);
+      return m ? te.map((d) => Math.exp(m.predict(rowFn(d))) * m.smear) : null;
+    };
+    const pc = regPred((d) => coreRow(d), coreNames), pd = detail ? regPred((d) => detRow(d), detNames) : null;
+    const res = (p) => (p ? { mape: mape(act, p), sumErr: sum(p) / A - 1 } : null);
+    twoBT = { month: tgt, prev: prevFull.month, actual: A, method: mmP ? '월 회귀' : '직전 달 요일 평균', two: res(p2), alloc: res(allocBy(A)), core: res(pc), detail: res(pd) };
+  }
+  const coreF = twoF;
+  coreF.forEach((f) => { f.vsLast = pct(f.기준, lastM.sales); });
+  regF.forEach((f) => { f.vsLast = pct(f.기준, lastM.sales); });
   const fTotals = { 보수: total(coreF, '보수'), 기준: total(coreF, '기준'), 낙관: total(coreF, '낙관') };
+  const monthModelOut = MM ? { names: MM.names, n: MM.n, from: MM.from, to: MM.to, promoNow: MM.promoNow, r2: MM.m.r2, adjR2: MM.m.adjR2, F: MM.m.F, Fp: MM.m.Fp, df: MM.m.df, k: MM.m.k,
+    coefs: MM.m.coefs.slice(1).map((c) => ({ name: c.name, b: c.b, p: c.p, lo: c.lo, hi: c.hi })) } : null;
+  const twoLevel = { method: MM ? '월 회귀' : '직전 달 요일 평균', pattern: fullMonths.length ? lastM.month : null, flowG, prevMonth: prevFull?.month || null,
+    monthModel: monthModelOut, nMonths: mSeries.length, bt: twoBT, allocSig, typeMeans: tmLast };
   const pastTotal = sum(months, (m) => m.sales);
 
   // 상품·카테고리·구역 예측: 마지막 달 비중 + 계절 상품 비중 변화 속도의 절반
@@ -335,18 +433,18 @@ export function analyze(tables, settings = {}) {
   const highMonth = [...coreF].sort((a, b) => b.기준 - a.기준)[0];
 
   // 앞으로 4주 날짜별 예측 (근무표·발주용)
-  // 모델: 2주 검증에서 더 잘 맞힌 쪽(세부 모델은 토·일·금·공휴일을 따로 봄). 추세는 '기준' 시나리오처럼 절반만 잇는다.
-  // 범위: 하루 매출이 이 안에 들어올 가능성이 대략 80%인 폭 (모델 잔차 기준).
+  // 2단계: 그 달 ① 총액을 ② 요일 비율로 나눈 값. 범위는 날짜 배분 오차(로그 표준편차) 기준 80%.
   const useDet = !!(detail && detBT && coreBT && detBT.mape < coreBT.mape);
-  const dm = useDet ? detail : core;
-  const dRow = useDet ? (d, t) => detRow(d, t, true) : (d, t) => coreRow(d, t);
+  const dm = useDet ? detail : core;   // 이상 매출 찾기에만 쓴다
   const sig = Math.sqrt(dm.sse / dm.df), Z80 = 1.2816;
+  const lvlCache = {};
+  const factor = (m) => (lvlCache[m] ??= lvl(m) / calSum(tmLast, m));
   const ahead = [];
   for (let i = 1; i <= 28; i++) {
     const date = addDays(last, i);
     const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date), hol: cal.holiday(date) };
-    const p = dm.predict(dRow(d, tLast + 0.5 * (trendOf(date) - tLast)));
-    ahead.push({ ...d, 기준: Math.exp(p + sig * sig / 2), lo: Math.exp(p - Z80 * sig), hi: Math.exp(p + Z80 * sig) });
+    const v = wOf(tmLast, date) * factor(date.slice(0, 7));
+    ahead.push({ ...d, 기준: v, lo: v * Math.exp(-Z80 * allocSig), hi: v * Math.exp(Z80 * allocSig) });
   }
   // 바쁨·한산: 4주 가운데 값(보통 평일 수준)보다 1.3배 이상이면 바쁨, 0.9배 이하면 한산
   const med = [...ahead].sort((a, b) => a.기준 - b.기준)[14].기준;
@@ -355,7 +453,7 @@ export function analyze(tables, settings = {}) {
     const ds = ahead.slice(w * 7, w * 7 + 7);
     return { from: ds[0].date, to: ds[6].date, 기준: sum(ds, (d) => d.기준), lo: sum(ds, (d) => d.lo), hi: sum(ds, (d) => d.hi), busy: ds.filter((d) => d.level === '바쁨').length };
   });
-  const daily4 = { model: useDet ? '세부' : '핵심', bt: useDet ? detBT : coreBT, days: ahead, weeks, from: ahead[0].date, to: ahead[27].date };
+  const daily4 = { model: '2단계', bt: twoBT?.two ? { ...twoBT.two, month: twoBT.month } : null, days: ahead, weeks, from: ahead[0].date, to: ahead[27].date };
 
   // ── 평소와 크게 달랐던 날 (이상 매출) ─────────────────────
   // 같은 요일·휴일·추세로 계산한 예상값과 실제의 차이가 모델 오차의 2배를 넘은 날. 원인(행사·결품·기기 오류·날씨)은 점주가 확인한다.
@@ -409,7 +507,7 @@ export function analyze(tables, settings = {}) {
     months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
     hourly, products, channels, unusual, retail, night, longFlow, hasDiscount: daily.some((d) => 'discount' in d),
     model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac, factors },
-    forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
+    forecast: { months: coreF, regression: regF, regTotal: total(regF, '기준'), twoLevel, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
       peaks, vacStarts, lowMonth, highMonth, daily4 },
   };
 }

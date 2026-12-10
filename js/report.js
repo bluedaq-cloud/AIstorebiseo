@@ -303,8 +303,20 @@ export function renderReport(r, ctx) {
   // 일별 자료가 짧은데 긴 흐름과 방향이 반대면, 추세를 그대로 믿지 말라고 알린다
   const lf = r.longFlow, lfChg = lf ? lf.rows.at(-1).sales / lf.rows[0].sales - 1 : 0;
   const spanNote = lf && M.length < 4 && ((trM < -0.02 && lfChg > 0.1) || (trM > 0.02 && lfChg < -0.1))
-    ? ` <b>주의:</b> 추세(매달 ${P(trM)})는 일별 자료 ${M.length}개월로만 잡은 것인데, ${mlabel(lf.rows[0].month)}~${mlabel(lf.rows.at(-1).month)} 긴 흐름은 ${P0(lfChg)}로 반대 방향입니다. 일별 자료가 3개월 이상 쌓이기 전에는 추세를 반영하지 않은 <b>낙관 시나리오(지금 수준 유지)</b>도 함께 보십시오.`
+    ? ` <b>주의:</b> 추세(매달 ${P(trM)})는 일별 자료 ${M.length}개월로만 잡은 것인데, ${mlabel(lf.rows[0].month)}~${mlabel(lf.rows.at(-1).month)} 긴 흐름은 ${P0(lfChg)}로 반대 방향입니다. 일별 자료가 3개월 이상 쌓이기 전에는 이 추세를 그대로 믿지 마십시오(2단계 예측은 추세를 쓰지 않습니다).`
     : '';
+  // ── 2단계 예측 설명 ──
+  const TL = F.twoLevel, TB = TL.bt, MMo = TL.monthModel;
+  const promoC = MMo?.coefs.find((c) => c.name === '상품할인 중');
+  const promoX = promoC ? Math.exp(promoC.b) : null;
+  const errTxt = (x) => `월 합계 ${x.sumErr >= 0 ? '+' : ''}${(x.sumErr * 100).toFixed(1)}%, 하루 평균 ${(x.mape * 100).toFixed(1)}% 차이`;
+  const regBest = TB ? [TB.core, TB.detail].filter(Boolean).sort((a, b) => a.mape - b.mape)[0] : null;
+  const tlMethod = MMo
+    ? `월 자료 ${MMo.n}개월(${mlabel(MMo.from)}~${mlabel(MMo.to)})로 만든 <b>월 회귀식</b> ln(하루 평균 실매출) = ${MMo.names.join(' + ')}${promoC ? ` — 상품할인(할인율 3% 이상) 중인 달은 매출이 약 ${P0(promoX - 1)}(p ${pv(promoC.p)})` : ''}`
+    : `<b>${TL.pattern ? mlabel(TL.pattern) : '최근 4주'} 요일별 하루 평균 × 그 달 달력</b>(요일·공휴일 수). 월 자료가 10개월 이상 쌓이면 상품할인·휴일 수로 월 회귀식을 만듭니다(지금 ${TL.nMonths}개월)`;
+  const tlBT = TB ? `<b>검증.</b> ${mlabel(TB.prev)}까지 자료로 ${mlabel(TB.month)}을 맞혀 보니 ${errTxt(TB.two)}가 났습니다(월 총액을 정확히 알 때 날짜 배분만의 오차는 하루 ${(TB.alloc.mape * 100).toFixed(1)}%). 같은 달을 일별 회귀로 맞히면 하루 ${(regBest.mape * 100).toFixed(1)}% 차이입니다.${regBest.mape + 0.02 < TB.two.mape ? ' <b>이 매장은 일별 회귀가 더 잘 맞았으니</b> 부록의 회귀 예측도 함께 보십시오.' : ''}` : '꽉 찬 달이 2개월 이상 쌓이면 지난달을 맞혀 보는 검증이 나옵니다.';
+  const tlHtml = `<p><b>예측 방법(2단계).</b> ① 월 총액: ${tlMethod}. ② 날짜 배분: ${TL.pattern ? mlabel(TL.pattern) : '최근 4주'} 요일별 매출 비율로 월 총액을 날짜에 나눕니다(평일 공휴일은 따로).</p>
+    <p>${tlBT}</p>`;
   const btPlain = bt ? `<b>얼마나 맞나.</b> ${dlabel(bt.trainTo)}까지 자료로 그다음 2주(${dlabel(bt.from)}~${dlabel(bt.to)})를 맞혀 보니, 하루 평균 ${(bt.mape * 100).toFixed(0)}% 차이 났고 2주 합계는 실제보다 ${Math.abs(bt.sumErr * 100).toFixed(0)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 나왔습니다.${bt.sumErr > 0.03 ? ' 최근 하락이 모델보다 가팔랐다는 뜻이라, <b>기준 예측은 낙관적일 수 있습니다</b>.' : bt.sumErr < -0.03 ? ' 최근 흐름이 모델보다 좋았다는 뜻이라, 기준 예측은 보수적일 수 있습니다.' : ''}${spanNote}` : spanNote;
 
   // ── 실행 제안 ──
@@ -362,7 +374,7 @@ export function renderReport(r, ctx) {
   const nM = M.length;
   const limits = [
     `학습 자료가 ${mlabel(M[0].month)}~${mlabel(M[nM - 1].month)} ${nM}개월뿐이라, 다른 계절의 특성(폭염·장마 등)은 반영되지 않았습니다. 날씨·기온 변수를 추가하면 정확도를 높일 수 있습니다.`,
-    bt ? `최근 2주 검증에서 모델이 ${Math.abs(bt.sumErr * 100).toFixed(1)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 예측했습니다${bt.sumErr > 0.03 ? ' — 실제 실적은 기준과 보수 사이에 놓일 가능성이 있습니다' : ''}.` : '',
+    TB ? `${mlabel(TB.month)} 검증에서 2단계 예측이 월 합계를 ${Math.abs(TB.two.sumErr * 100).toFixed(1)}% ${TB.two.sumErr > 0 ? '높게' : '낮게'} 잡았습니다${TB.two.sumErr > 0.03 ? ' — 실제 실적은 기준과 보수 사이에 놓일 가능성이 있습니다' : ''}.` : '',
     '프로모션, 가격 변경, 신메뉴, 주변 행사는 모델에 없습니다. 실행 제안을 적용하면 예측과 달라지는 것이 정상입니다.',
     '매월 실적을 더해 다시 리포트를 요청하면(롤링 예측) 오차가 줄어듭니다.',
   ].filter(Boolean);
@@ -384,7 +396,7 @@ export function renderReport(r, ctx) {
 
   // ── 부록 ──
   const contribRows = md.contrib.map((c) => [c.name, c.alone.toFixed(3), c.drop.toFixed(3)]);
-  const compRows = [['핵심변수 모델', md.coreNames.length, core.r2.toFixed(3), core.adjR2.toFixed(3), bt ? `${(bt.mape * 100).toFixed(1)}%` : '-', 억(F.totals.기준)]];
+  const compRows = [['핵심변수 모델', md.coreNames.length, core.r2.toFixed(3), core.adjR2.toFixed(3), bt ? `${(bt.mape * 100).toFixed(1)}%` : '-', 억(F.regTotal)]];
   if (md.detail) compRows.push(['세부 모델(토·일·금·공휴일 분리)', md.detNames.length, md.detail.r2.toFixed(3), md.detail.adjR2.toFixed(3), dbt ? `${(dbt.mape * 100).toFixed(1)}%` : '-', 억(F.detailTotal)]);
   const corrHead = ['', ...md.coreNames];
   const corrRows = md.coreNames.map((a, i) => [a, ...md.corr[i].map((v) => v.toFixed(2))]);
@@ -413,7 +425,7 @@ export function renderReport(r, ctx) {
       <h3>앞으로 2주 예상 매출 <small>${dlabel(two[0].date)}~${dlabel(two[13].date)}</small></h3>
       <div class="days">${two.map(dayCell).join('')}</div>
       <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 ${retail ? '전날까지 보충을 앞당기세요' : '인력·재고를 주말 수준으로'}.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 ${retail ? '진열 정리·청소' : '홍보·정비'}에 쓰기 좋습니다.` : ''}${weakNote}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
-      <p class="note small">근거: 자료 ${M.length}개월(${r.meta.nDays}일)${D.bt ? ` · 최근 2주 검증에서 하루 평균 ${Math.round(D.bt.mape * 100)}% 차이` : ''}. 범위는 하루 매출이 대략 10번 중 8번 들어오는 폭입니다.</p>
+      <p class="note small">근거: 자료 ${M.length}개월(${r.meta.nDays}일)${D.bt ? ` · ${mlabel(D.bt.month)} 검증에서 하루 평균 ${Math.round(D.bt.mape * 100)}% 차이` : ''}. 범위는 하루 매출이 대략 10번 중 8번 들어오는 폭입니다.</p>
     </div>
     ${retail && RT ? `<div class="o-card">
       <h3>보충 우선 상품 <small>다음 7일 예상 판매량</small></h3>
@@ -477,25 +489,30 @@ export function renderReport(r, ctx) {
   <section id="s2">
     <h2>2부. 예측</h2>
     <p>쉬는 날(토·일·공휴일)${vac ? '·방학' : ''}·추세 ${md.coreNames.length}가지로 하루 매출이 오르내리는 것의 <b>${Math.round(core.r2 * 100)}%</b>를 설명합니다. 점주용으로 줄이면: <b>휴일은 평일의 ${holX.toFixed(1)}배${vac ? `, 방학은 ${P0(vacX - 1)}` : ''}, 매달 ${P(trM)}</b>.</p>
-    <p>${btPlain}</p>
-    <details class="stat"><summary>통계 자세히 보기 — 회귀식·계수·신뢰구간</summary>
+    ${tlHtml}
+    <p>아래 회귀분석은 날짜별 차이(휴일·방학·추세)를 설명하는 데 씁니다.</p>
+    <details class="stat"><summary>통계 자세히 보기 — 일별 회귀식·계수·신뢰구간</summary>
+      <p>${btPlain}</p>
       <p>일별 실매출 ${core.n}일치에 회귀분석을 적용했습니다. 매출은 배수로 움직이므로 로그를 취해 추정했고, 변수 ${md.coreNames.length}개(${md.coreNames.join('·')})로 R² ${core.r2.toFixed(3)}(수정 R² ${core.adjR2.toFixed(3)})입니다.</p>
       <p class="eq">${eq}</p>
       ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], coefRows)}
       <p class="note">유의성 검정과 적합도 판단은 맨 아래 <a href="#s6">부록</a>에 있습니다.</p>
       <p>${btText}</p>
-      <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</p>
+      <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${F.regression[0].adj.toFixed(4)})을 적용했습니다. 이 회귀식으로 낸 ${range} 기준 예측은 ${억(F.regTotal)}입니다.</p>
     </details>
     ${factorHtml}
 
     <h3 id="s-d4">앞으로 4주 날짜별 예측 <small>${dlabel(D.from)}~${dlabel(D.to)}</small></h3>
-    <p>${D.model === '세부' ? '토·일·금·공휴일을 따로 보는 세부 모델' : '휴일·방학·추세 모델'}로 계산했습니다(2주 검증에서 더 잘 맞힌 모델${D.bt ? `, 하루 평균 ${(D.bt.mape * 100).toFixed(0)}% 차이` : ''}). 근무표·발주에 쓰세요. 칸 아래 작은 숫자는 하루 매출이 대략 10번 중 8번 들어오는 범위입니다.</p>
+    <p>2단계 예측입니다. 그 달 예상 총액을 ${TL.pattern ? mlabel(TL.pattern) : '최근 4주'} 요일별 비율로 나눴습니다${D.bt ? `(${mlabel(D.bt.month)} 검증에서 하루 평균 ${(D.bt.mape * 100).toFixed(0)}% 차이)` : ''}. 근무표·발주에 쓰세요. 칸 아래 작은 숫자는 하루 매출이 대략 10번 중 8번 들어오는 범위입니다.</p>
     <div class="days d28">${D.days.map(dayCell).join('')}</div>
     ${table(['주', '기간', '예상 합계(만 원)', '범위(대략)', '바쁜 날'], D.weeks.map((w, i) => [`${i + 1}주차`, `${dlabel(w.from)}~${dlabel(w.to)}`, 만(w.기준), `${만(w.lo)}~${만(w.hi)}`, `${w.busy}일`]))}
 
     <h3>예측 가정</h3>
     <ul>
-      <li>기준점은 ${dlabel(r.meta.last)} 매출 수준입니다. 추세(월 ${P(trM)})는 시나리오별로 다르게 이어집니다: <b>보수</b> 그대로 지속, <b>기준</b> 절반, <b>낙관</b> 마지막 수준에서 멈춤.</li>
+      <li>월 총액: ${tlMethod}.</li>
+      <li>시나리오: <b>기준</b>은 위 월 총액, <b>보수·낙관</b>은 기준·${TL.pattern ? mlabel(TL.pattern) : '최근'} 요일 평균 그대로${TL.flowG != null ? `·최근 흐름(${mlabel(TL.prevMonth)}→${mlabel(TL.pattern)}, 달력 보정 ${P(TL.flowG)})이 매달 이어질 때` : ''} 가운데 가장 낮은·높은 값입니다.</li>
+      ${MMo && MMo.promoNow && promoC && promoC.p < 0.05 ? `<li>상품할인이 지금처럼 계속된다고 보았습니다. 멈추면 월 매출이 약 ${Math.round(Math.abs(1 - 1 / promoX) * 100)}% ${promoX > 1 ? '낮아질' : '높아질'} 수 있습니다.</li>` : ''}
+      ${vac && !MMo ? '<li>방학 효과는 월 자료가 10개월 이상일 때 월 총액에 반영됩니다. 지금은 날짜 배분에만 들어가지 않으니 방학이 낀 달은 범위로 보십시오.</li>' : ''}
       <li>반영한 평일 공휴일: ${fHol.length ? fHol.map((h) => `${dlabelW(h.date)} ${esc(h.name)}`).join(', ') : '없음'}.</li>
       <li>방학: ${esc(vacs)}.</li>
     </ul>
@@ -503,7 +520,7 @@ export function renderReport(r, ctx) {
     ${bars(fm.map((f) => ({ label: mlabel(f.month), value: f.기준, lo: f.보수, hi: f.낙관 })), { note: '기준 시나리오(막대)와 보수~낙관 범위(선), 백만 원' })}
     ${table(['월', '보수(백만 원)', '기준', '낙관', `기준 vs ${mlabel(lM.month)}`, '주말 / 평일 공휴일', '휴일 일평균(기준)', '평일 일평균(기준)'], fRows)}
     <ul>${fNotes.map((n) => `<li>${n}</li>`).join('')}</ul>
-    ${md.detail ? `<p class="note">참고: 토·일·금·공휴일을 따로 둔 세부 모델의 기준 예측은 ${억(F.detailTotal)}${dbt ? `(2주 검증 오차 ${(dbt.mape * 100).toFixed(1)}%)` : ''}입니다. 점주 설명용은 핵심변수 모델, 주·일 단위 인력·발주 계획에는 세부 모델이 더 정확할 수 있습니다.</p>` : ''}
+    <p class="note">참고: 일별 회귀(휴일·추세)로 낸 기준 예측은 ${억(F.regTotal)}${md.detail ? `, 토·일·금·공휴일을 따로 둔 세부 모델은 ${억(F.detailTotal)}` : ''}입니다. 비교는 <a href="#s6">부록</a>에 있습니다.</p>
     ${pfHtml}
   </section>
 
@@ -538,6 +555,17 @@ export function renderReport(r, ctx) {
       F = ${core.F.toFixed(1)} (p ${pv(core.Fp)}), 더빈-왓슨 ${core.dw.toFixed(2)}(2에 가까울수록 좋음${AC ? ' — 이웃한 날의 오차가 이어져 있어 위 표의 보정 p값으로 판단' : ''}).</p>
       <h3>모델 비교</h3>
       ${table(['모델', '변수 수', 'R²', '수정 R²', '2주 검증 MAPE', `${range} 기준 예측`], compRows)}
+      <h3>2단계 예측 검증과 월 회귀</h3>
+      ${TB ? `<p>${mlabel(TB.prev)}까지 자료로 ${mlabel(TB.month)}(실제 ${억(TB.actual)})을 맞혀 본 결과입니다. 2단계의 월 총액은 ${esc(TB.method)}${josa(TB.method, '으로', '로')} 냈습니다.</p>
+      ${table(['방법', '월 합계 오차', '하루 평균 오차(MAPE)'], [
+        { hl: true, cells: ['2단계 (월 총액 → 요일 배분)', P(TB.two.sumErr), `${(TB.two.mape * 100).toFixed(1)}%`] },
+        ['참고: 날짜 배분만 (월 총액을 안다고 가정)', '0%', `${(TB.alloc.mape * 100).toFixed(1)}%`],
+        ...(TB.core ? [['일별 회귀 — 핵심변수 모델', P(TB.core.sumErr), `${(TB.core.mape * 100).toFixed(1)}%`]] : []),
+        ...(TB.detail ? [['일별 회귀 — 세부 모델', P(TB.detail.sumErr), `${(TB.detail.mape * 100).toFixed(1)}%`]] : []),
+      ])}` : '<p>꽉 찬 달이 2개월 이상 쌓이면 지난달을 맞혀 보는 검증이 나옵니다.</p>'}
+      ${MMo ? `<p>월 회귀식(하루 평균 실매출의 로그, 예측은 × 그 달 일수): 월 ${MMo.n}개(${mlabel(MMo.from)}~${mlabel(MMo.to)}), R² ${MMo.r2.toFixed(3)}(수정 R² ${MMo.adjR2.toFixed(3)}), F(${MMo.k}, ${MMo.df}) p ${pv(MMo.Fp)}.</p>
+      ${table(['변수', '정의', '계수', '매출 영향', 'p값'], MMo.coefs.map((c) => [c.name, c.name === '상품할인 중' ? '할인금액이 할인 전 매출의 3% 이상인 달 = 1' : c.name === '휴일 수' ? '그 달 토·일·공휴일 수' : '그 달 방학 일수', c.b.toFixed(3), c.name === '상품할인 중' ? P0(Math.exp(c.b) - 1) : `하루당 ${P(Math.exp(c.b) - 1)}`, pv(c.p)]))}`
+      : `<p>월 회귀식은 월 자료가 10개월 이상일 때 만듭니다(지금 ${TL.nMonths}개월). 월별현황 파일을 함께 올리면 지난 달까지 늘어납니다.</p>`}
     </details>
   </section>
 
