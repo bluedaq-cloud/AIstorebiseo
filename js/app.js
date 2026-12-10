@@ -7,7 +7,7 @@ import { analyze } from './analysis.js';
 import { renderReport } from './report.js';
 import { DEFAULT_VACATIONS } from './calendar.js';
 import { demoTables, DEMO_STORES } from './demo.js';
-import { buildHandoff, buildHandoffMonthly, makeDraft, ACTION_OPTIONS, CHANNELS } from './marketing.js';
+import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js';
 import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js';
 import { mergeData, slimData, monthCoverage } from './store.js';
 
@@ -327,7 +327,9 @@ function renderSvc2() {
       <ul class="lockedlist">
         <li>한산한 평일 시간 → 손님을 늘리는 글</li>
         <li>다가오는 휴일·방학 → 맞이 글</li>
-        <li>${typeOf(u) === 'retail' ? '잘 팔리는 상품, 줄어든 상품 → 알리는 글' : '비중이 커질 계절 상품, 줄어든 상품 → 알리는 글'}</li>
+        ${typeOf(u) === 'retail'
+          ? '<li>잘 팔리는 상품·새로 들어온 상품 → 알리는 글</li><li>손님이 몰리는 장보기 시간 → 입고 알림</li><li>안 팔리는 상품 → 진열 정리 전 알림</li>'
+          : '<li>비중이 커질 계절 메뉴, 새 메뉴, 줄어든 메뉴 → 알리는 글</li>'}
       </ul>
       <button disabled>홍보글 만들기</button>`;
     return;
@@ -346,6 +348,10 @@ function mountMkt(box, ctx) {
   const saved = ctx.saved;
   const st = { op: h.ops.find((o) => o.key === saved?.op) || h.ops[0], variant: 0 };
   const opt = (list, sel) => list.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  const rt = ctx.store.storeType === 'retail';
+  const L = rt
+    ? { what: '알릴 상품 <small>여러 개면 쉼표로</small>', benefit: '예: 2개 이상 10% 할인, 3팩 묶음, 마감 할인', desc: '상품 특징, 입고 요일, 보관 방법 한두 줄', action: 'self' }
+    : { what: '알릴 메뉴·행사', benefit: '예: 1+1, 20% 할인, 사이즈업', desc: '맛, 재료, 분위기 한두 줄', action: 'visit' };
   box.innerHTML = `
     ${ctx.intro || ''}
     <div class="ops">${h.ops.map((o) => `
@@ -358,16 +364,16 @@ function mountMkt(box, ctx) {
     <form class="post-form">
       <label class="hol-row" hidden>어느 휴일을 알릴까요? <select name="holiday"></select></label>
       <div class="grid2">
-        <label>알릴 메뉴·행사 <em class="req">필수</em><input name="what" required></label>
-        <label>혜택 <small>없으면 비워 두세요</small><input name="benefit" placeholder="예: 1+1, 20% 할인, 사이즈업"></label>
+        <label>${L.what} <em class="req">필수</em><input name="what" required></label>
+        <label>혜택 <small>없으면 비워 두세요</small><input name="benefit" placeholder="${L.benefit}"></label>
         <label>시작일 <input type="date" name="from"></label>
         <label>끝일 <input type="date" name="to"></label>
         <label>시간 <small>선택</small><input name="hours" placeholder="예: 14~18시"></label>
-        <label>손님이 할 일 <select name="action">${opt(ACTION_OPTIONS, 'visit')}</select></label>
+        <label>손님이 할 일 <select name="action">${opt(actionOptions(ctx.store.storeType), L.action)}</select></label>
         <label>올릴 곳 <select name="channel">${opt(Object.entries(CHANNELS).map(([k, v]) => [k, v.label]), 'naver')}</select></label>
         <label>말투 <select name="tone">${opt([['friendly', '친근하게 (~해요)'], ['polite', '정중하게 (~합니다)']], 'friendly')}</select></label>
       </div>
-      <label>덧붙일 설명 <small>선택 · 맛, 재료, 분위기 한두 줄 (그대로 본문에 들어갑니다)</small><textarea name="desc" rows="2"></textarea></label>
+      <label>덧붙일 설명 <small>선택 · ${L.desc} (그대로 본문에 들어갑니다)</small><textarea name="desc" rows="2"></textarea></label>
       <button type="submit">홍보글 초안 만들기</button>
       <p class="muted small">숫자·날짜·가격은 여기 적은 내용과 리포트에서만 가져옵니다. 매출 숫자는 손님이 보는 글에 넣지 않습니다.</p>
     </form>
@@ -377,9 +383,9 @@ function mountMkt(box, ctx) {
   const slot = box.querySelector('.draft-slot');
   const make = (again, scroll = true) => {
     const input = Object.fromEntries(['what', 'benefit', 'from', 'to', 'hours', 'action', 'channel', 'tone', 'desc', 'holiday'].map((k) => [k, String(form.elements[k]?.value ?? '')]));
-    if (!input.what.trim()) { toast('알릴 메뉴·행사를 적어 주세요.', true); form.elements.what.focus(); return; }
+    if (!input.what.trim()) { toast(rt ? '알릴 상품을 적어 주세요.' : '알릴 메뉴·행사를 적어 주세요.', true); form.elements.what.focus(); return; }
     st.variant = again ? st.variant + 1 : 0;
-    const d = makeDraft(st.op, input, { store: ctx.store, peakHour: h.peakHour, settings: ctx.settings, variant: st.variant, demo: !!ctx.demo });
+    const d = makeDraft(st.op, input, { store: ctx.store, peakHour: h.peakHour, settings: ctx.settings, variant: st.variant, demo: !!ctx.demo, discRate: h.discRate, discMonth: h.discMonth });
     ctx.save?.(d);
     showDraft(slot, d, () => make(true));
     if (scroll) slot.scrollIntoView({ behavior: 'smooth', block: 'start' });

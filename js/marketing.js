@@ -40,10 +40,11 @@ export function buildHandoff(r, storeType = 'food') {
   if (wk.length) {
     let hours = '';
     const why = [];
-    if (r.hourly?.worst?.length) {
-      const ws = r.hourly.worst.filter((w) => w.hour >= 11 && w.hour <= 20).map((w) => w.hour).sort((a, b) => a - b);
+    const worst = (r.hourly?.worst || []).filter((w) => w.change < -0.005);   // 0% 변화(매출 없는 밤 시간)는 뺀다
+    if (worst.length) {
+      const ws = worst.filter((w) => w.hour >= 11 && w.hour <= 20).map((w) => w.hour).sort((a, b) => a - b);
       if (ws.length) hours = `${ws[0]}~${ws[ws.length - 1] + 1}시`;
-      why.push(`${mk(r.hourly.from)}→${mk(r.hourly.to)} 가장 많이 줄어든 시간: ${r.hourly.worst.map((w) => `${w.hour}시 ${pct(w.change)}`).join(', ')}`);
+      why.push(`${mk(r.hourly.from)}→${mk(r.hourly.to)} 가장 많이 줄어든 시간: ${worst.map((w) => `${w.hour}시 ${pct(w.change)}`).join(', ')}`);
     }
     why.unshift(`가장 한산한 요일: ${wk.slice(0, 2).map((d) => `${d.name}요일(일평균 ${만(d.avg)})`).join(', ')}${r.restWeek ? ` — 주말 하루의 약 ${Math.round((r.workWeek / r.restWeek) * 100)}% 수준` : ''}`);
     why.push(`예측 저점: ${mk(F.lowMonth.month)}`);
@@ -108,7 +109,56 @@ export function buildHandoff(r, storeType = 'food') {
       days: '', hours: '', from, to, what: short, hint: r.retail.restock.slice(0, 3).map((i) => i.name).join(', ') });
   }
 
-  return { createdAt: new Date().toISOString(), months: fm, peakHour: r.hourly?.peak?.hour ?? null, storeType, ops };
+  // ⑦ 새로 자리 잡은 상품 (외식은 새 메뉴)
+  const nw = r.products?.newItems?.[0];
+  if (nw && nw.name !== top?.name) ops.push(newItemOp(nw, r.products.from, r.products.to, fm[0], retail));
+  else if (nw && top) ops.find((o) => o.key === 'popular')?.why.push(newLine(nw, r.products.to));
+
+  if (retail) {
+    // ⑧ 장보기 시간 전 입고 알림 — 매출이 몰리는 시간 앞에 '채워 두었다'를 알린다
+    const hr = r.hourly;
+    const t3 = hr ? (hr.top3 || [...hr.rows].sort((a, b) => b.b - a.b).slice(0, 3)).map((x) => x.hour).sort((a, b) => a - b) : [];
+    if (t3.length) {
+      const near = t3.at(-1) - t3[0] <= 3;
+      const hours = near ? `${t3[0]}~${t3.at(-1) + 1}시` : `${t3[0]}시`;
+      const [from, to] = monthRange(fm[0]);
+      ops.push({ key: 'stockin', type: 'stockin', title: `${hours} 장보기 전 입고 알림`, tag: '장보기 시간',
+        why: [`${mk(hr.to)} 매출이 가장 많은 시간: ${t3.map((h) => `${h}시`).join(', ')}`, '이 시간 전에 인기 상품을 채우고, 채운 뒤 바로 알리면 퇴근길 손님이 보고 들릅니다'],
+        days: '', hours, from, to, what: (r.retail?.restock || []).slice(0, 3).map((i) => shortName(i.name)).join(', '), hint: retail && r.retail?.restock ? r.retail.restock.slice(0, 3).map((i) => i.name).join(', ') : '예: 오늘 들어온 상품' });
+    }
+    // ⑨ 진열 정리 전 알리기 — 빼기 전에 한 번 알려 본다
+    if (r.retail?.nSlow) ops.push(clearOp(r.retail.slow, r.retail.nSlow, fm[0], '열흘에 1개도 안 팔린 상품'));
+  }
+  const lastM = r.months?.at(-1);
+  return { createdAt: new Date().toISOString(), months: fm, peakHour: r.hourly?.peak?.hour ?? null, storeType,
+    discRate: lastM?.discRate || 0, discMonth: lastM?.month || null, ops: order(ops, retail, lastM) };
+}
+
+const newLine = (nw, pl) => (nw.since === pl
+  ? `${mk(pl)}에 새로 들어와 바로 상품 매출의 ${Math.round(nw.share * 100)}%가 된 새 상품`
+  : `${mk(nw.since)}부터 팔리기 시작해 ${mk(pl)} 상품 매출의 ${Math.round(nw.share * 100)}%가 된 새 상품`);
+const shortName = (s) => s.replace(/\s*[(（].*[)）]\s*$/, '').trim() || s;
+function newItemOp(nw, pf, pl, firstM, retail) {
+  const [from, to] = monthRange(firstM);
+  return { key: 'newitem', type: 'newitem', title: `${retail ? '새 상품' : '새 메뉴'} 알리기: ${nw.name}`, tag: retail ? '새 상품' : '새 메뉴',
+    why: [`${nw.fromQty ? `${mk(pf)} ${nw.fromQty.toLocaleString()}개 → ` : `${mk(nw.since)}부터 팔려 `}${mk(pl)} ${nw.qty.toLocaleString()}개`, `${mk(pl)} 상품 매출의 ${Math.round(nw.share * 100)}% — 아직 모르는 단골에게 알릴 때`],
+    days: '', hours: '', from, to, what: shortName(nw.name), hint: nw.name };
+}
+function clearOp(slow, n, firstM, label) {
+  const [from, to] = monthRange(firstM);
+  return { key: 'clear', type: 'clear', title: '진열 정리 전 한 번 알리기', tag: '안 팔리는 상품',
+    why: [`${label} ${n}개 (예: ${slow.slice(0, 3).map((i) => i.name).join(', ')})`, '빼기 전에 한 번 알려 보고, 그래도 안 팔리면 발주를 줄이는 후보'],
+    days: '', hours: '', from, to, what: '', hint: slow.slice(0, 3).map((i) => i.name).join(', ') };
+}
+// 소매는 상품 중심 기회를 앞에, 외식은 원래 순서. 지난달 할인이 크면 인기 상품 기회에 알린다
+function order(ops, retail, lastM) {
+  if (lastM?.discRate >= 0.1) {
+    const p = ops.find((o) => o.key === 'popular') || ops[0];
+    p?.why.push(`지난달(${mk(lastM.month)}) 할인이 이미 할인 전 매출의 ${Math.round(lastM.discRate * 100)}% — 할인을 더하기보다 상품 소식으로 알리는 것을 먼저 검토`);
+  }
+  if (!retail) return ops;
+  const rank = ['popular', 'newitem', 'stockin', 'peak', 'vacation', 'season', 'slow', 'revive', 'clear'];
+  return [...ops].sort((a, b) => rank.indexOf(a.key) - rank.indexOf(b.key));
 }
 
 // 월 단위 리포트(monthly.js)에서 넘기는 홍보 기회 — 인기 상품 · 새로 자리 잡은 상품 · 명절 · 줄어든 상품
@@ -123,8 +173,8 @@ export function buildHandoffMonthly(r, storeType = 'food') {
     why: [`${mk(PR.pl)} 판매량 1위: ${top.name} (${top.qty.toLocaleString()}개)`, `상위 ${PR.abc.A.n}개 상품이 매출의 ${Math.round(PR.abc.A.share * 100)}%`],
     days: '', hours: '', from, to, what: short(top.name), hint: PR.restock.slice(0, 3).map((i) => i.name).join(', ') });
   const nw = PR?.newItems?.[0];
-  if (nw && nw.name !== top?.name) ops.push({ key: 'popular2', type: 'popular', title: `새로 자리 잡은 상품 알리기: ${nw.name}`, tag: '새 상품',
-    why: [`${mk(PR.pl)} 매출의 ${Math.round(nw.share * 100)}%`], days: '', hours: '', from, to, what: short(nw.name), hint: nw.name });
+  if (nw && nw.name !== top?.name) ops.push(newItemOp(nw, PR.pf, PR.pl, A[0].month, retail));
+  else if (nw && top) ops[0].why.push(newLine(nw, PR.pl));
   // 다음 3개월 안의 명절·공휴일
   const hols = A.flatMap((a) => a.hol).filter((h) => !/노동절|선거/.test(h.name));
   const pick = hols.find((h) => h.special) || hols[0];
@@ -140,7 +190,10 @@ export function buildHandoffMonthly(r, storeType = 'food') {
   if (d1) ops.push({ key: 'revive', type: 'revive', title: `다시 알리기: ${d1.name}`, tag: '줄어든 상품',
     why: [`${d1.name} 판매량 ${mk(PR.pf)} ${d1.from}개 → ${mk(PR.pl)} ${d1.to}개`, '가격·구성·노출을 바꾸면서 다시 알릴 후보'],
     days: '', hours: '', from, to, what: short(d1.name), hint: d1.name });
-  return { createdAt: new Date().toISOString(), months: A.map((a) => a.month), peakHour: null, storeType, mode: 'monthly', ops };
+  if (retail && PR?.nSlow) ops.push(clearOp(PR.slow, PR.nSlow, A[0].month, '한 달에 3개도 안 팔린 상품'));
+  const lastM = r.last || r.months?.at(-1);
+  return { createdAt: new Date().toISOString(), months: A.map((a) => a.month), peakHour: null, storeType, mode: 'monthly',
+    discRate: lastM?.discRate || 0, discMonth: lastM?.month || null, ops: order(ops, retail, lastM) };
 }
 
 // ── 2) 게시글 초안 ──────────────────────────────────
@@ -153,12 +206,18 @@ const ACTIONS = {
   phone: { label: '전화 문의', f: '궁금한 점은 매장으로 전화 주세요.', p: '궁금하신 점은 매장으로 전화해 주십시오.', short: '전화 문의' },
 };
 export const ACTION_OPTIONS = Object.entries(ACTIONS).map(([k, v]) => [k, v.label]);
+// 소매(무인) 매장은 테이블 QR·예약이 맞지 않는다
+export const actionOptions = (type) => (type === 'retail'
+  ? ['self', 'visit', 'kiosk', 'phone'].map((k) => [k, ACTIONS[k].label]) : ACTION_OPTIONS);
 
 export const CHANNELS = {
-  naver: { label: '네이버 플레이스 소식', tip: '제목은 그대로, 본문 앞 두 문장이 미리보기에 보입니다. 메뉴·상품 사진을 1장 이상 붙이세요.' },
+  naver: { label: '네이버 플레이스 소식', tip: '제목은 그대로, 본문 앞 두 문장이 미리보기에 보입니다. 메뉴·상품 사진을 1장 이상 붙이세요.',
+    tipR: '제목은 그대로, 본문 앞 두 문장이 미리보기에 보입니다. 진열대·냉장고에 채워 둔 상품 사진을 1장 이상 붙이세요.' },
   insta: { label: '인스타그램', tip: '짧은 버전을 첫 줄에 쓰고, 본문은 그 아래에 붙이세요. 주소 줄은 프로필 링크로 대신해도 됩니다.' },
-  kakao: { label: '카카오톡 채널', tip: '메시지는 짧은 버전을 쓰고, 본문은 소식 게시물로 따로 올리세요.' },
-  pop: { label: '매장 안내문(POP)', tip: '제목·혜택·기간·시간만 크게 넣고 나머지 문장은 빼세요.' },
+  kakao: { label: '카카오톡 채널', tip: '메시지는 짧은 버전을 쓰고, 본문은 소식 게시물로 따로 올리세요.',
+    tipR: '메시지는 짧은 버전을 쓰고, 상품을 채운 직후(장보기 시간 전)에 보내세요. 본문은 소식 게시물로 따로 올리세요.' },
+  pop: { label: '매장 안내문(POP)', tip: '제목·혜택·기간·시간만 크게 넣고 나머지 문장은 빼세요.',
+    tipR: '✔ 줄(상품·혜택·기간)만 크게 뽑아 해당 진열대·냉장고 문과 무인 계산대 옆에 붙이세요. 나머지 문장은 빼세요.' },
 };
 
 function periodText(from, to) {
@@ -179,7 +238,9 @@ export function makeDraft(op, input, ctx) {
   const retail = ctx.store.storeType === 'retail';
   const R = (food, ret) => (retail ? ret : food);
   const store = (ctx.store.name || '').trim() || '저희 매장';
-  const what = input.what.trim();
+  // 여러 상품은 '가, 나'로 고르게 적는다
+  const items = input.what.split(/\s*[,，、]\s*/).map((x) => x.trim()).filter(Boolean);
+  const what = items.join(', ');
   const benefit = input.benefit.trim();
   const hours = input.hours.trim();
   const desc = input.desc.trim();
@@ -197,9 +258,11 @@ export function makeDraft(op, input, ctx) {
 
   // 문장 틀
   const obj = `${what}${josa(what, '을', '를')}${benefit ? ` ${benefit} 혜택으로` : ''}`;
+  // 소매: 입고 알림은 '채워 두었다', 나머지는 '준비했다'
+  const [vF, vP] = retail && op.type === 'stockin' ? ['채워 두었어요', '채워 두었습니다'] : ['준비했어요', '준비했습니다'];
   const first = when
-    ? T(`${when}, ${store}에서 ${obj} 준비했어요.`, `${when}, ${store}에서 ${obj} 준비했습니다.`)
-    : T(`${store}에서 ${obj} 준비했어요.`, `${store}에서 ${obj} 준비했습니다.`);
+    ? T(`${when}, ${store}에서 ${obj} ${vF}.`, `${when}, ${store}에서 ${obj} ${vP}.`)
+    : T(`${store}에서 ${obj} ${vF}.`, `${store}에서 ${obj} ${vP}.`);
   const hooks = {
     slow: R([T('주말보다 한결 여유로운 평일이라 편하게 머무르실 수 있어요.', '주말보다 여유로운 평일이라 편하게 머무르실 수 있습니다.'),
       T('붐비지 않는 평일에 느긋하게 즐겨 보세요.', '붐비지 않는 평일에 여유롭게 즐겨 보시기 바랍니다.')],
@@ -222,7 +285,15 @@ export function makeDraft(op, input, ctx) {
     revive: [T(`오랜만에 ${what}${josa(what, '을', '를')} 다시 소개해요.`, `${what}${josa(what, '을', '를')} 다시 소개해 드립니다.`),
       R(T(`${what}, 아직 안 드셔 보셨다면 이번에 꼭 맛보세요.`, `${what}${josa(what, '을', '를')} 아직 드셔 보지 않으셨다면 이번에 맛보시기 바랍니다.`),
         T(`${what}, 아직 안 골라 보셨다면 이번에 한번 챙겨 가세요.`, `${what}${josa(what, '을', '를')} 아직 고르지 않으셨다면 이번에 한번 챙겨 가십시오.`))],
-    popular: [T(`${store}에서 손님들이 가장 많이 찾는 ${what}이에요.`, `${store}에서 손님들이 가장 많이 찾으시는 ${what}입니다.`),
+    newitem: R([T(`새로 선보인 ${what}, 요즘 많이 찾으시는 메뉴예요.`, `새로 선보인 ${what}${josa(what, '은', '는')} 요즘 많이 찾으시는 메뉴입니다.`),
+      T(`아직 ${what}${josa(what, '을', '를')} 안 드셔 보셨다면 이번에 맛보세요.`, `아직 ${what}${josa(what, '을', '를')} 드셔 보지 않으셨다면 이번에 맛보시기 바랍니다.`)],
+    [T(`새로 들어온 ${what}, 요즘 많이 찾으시는 상품이에요.`, `새로 들어온 ${what}${josa(what, '은', '는')} 요즘 많이 찾으시는 상품입니다.`),
+      T(`아직 ${what}${josa(what, '을', '를')} 못 보셨다면 이번에 한번 골라 보세요.`, `아직 ${what}${josa(what, '을', '를')} 보지 못하셨다면 이번에 한번 골라 보십시오.`)]),
+    stockin: [T('저녁 장보기 전에 들르시면 원하시는 상품을 고르기 좋아요.', '저녁 장보기 전에 들르시면 원하시는 상품을 고르기 좋습니다.'),
+      T('퇴근길에 들러 저녁거리를 가볍게 챙겨 가세요.', '퇴근길에 들러 저녁거리를 가볍게 챙겨 가십시오.')],
+    clear: [T(`진열을 새로 정리하기 전에 ${what}${josa(what, '을', '를')} 한 번 더 소개해요.`, `진열을 새로 정리하기 전에 ${what}${josa(what, '을', '를')} 한 번 더 소개해 드립니다.`),
+      T(`${what}${josa(what, '이', '가')} 필요하셨던 분은 이번에 챙겨 가세요.`, `${what}${josa(what, '이', '가')} 필요하셨던 분은 이번에 챙겨 가십시오.`)],
+    popular: [T(`${store}에서 손님들이 가장 많이 찾는 ${what}${josa(what, '이에요', '예요')}.`, `${store}에서 손님들이 가장 많이 찾으시는 ${what}입니다.`),
       T(`${what}, 장 보실 때 함께 챙겨 가세요.`, `${what}${josa(what, '을', '를')} 장 보실 때 함께 챙겨 가십시오.`)],
   };
   const closings = {
@@ -232,8 +303,11 @@ export function makeDraft(op, input, ctx) {
     season: [T(`이번 ${op.summer ? '여름' : '겨울'}, ${store}에서 만나요.`, `이번 ${op.summer ? '여름' : '겨울'}, ${store}에서 뵙겠습니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
     revive: [T(`다시 만나는 ${what}, 많이 사랑해 주세요.`, `다시 선보이는 ${what}, 많은 관심 바랍니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
     popular: [T(`가까운 ${store}에서 만나요.`, `가까운 ${store}에서 뵙겠습니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
+    newitem: [T(`새로운 ${what}, ${store}에서 만나요.`, `새로운 ${what}, ${store}에서 뵙겠습니다.`), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
+    stockin: [T(`오늘도 ${store}에서 편하게 장 보세요.`, `오늘도 ${store}에서 편하게 장 보십시오.`), T('퇴근길에 만나요.', '퇴근길에 뵙겠습니다.')],
+    clear: [T('필요하신 분께 잘 닿기를 바라요.', '필요하신 분께 잘 전해지기를 바랍니다.'), T('많이 찾아 주세요.', '많은 이용 바랍니다.')],
   };
-  const tip = op.type === 'peak' && ctx.peakHour != null
+  const tip = !retail && op.type === 'peak' && ctx.peakHour != null
     ? T(`가장 붐비는 때는 보통 ${ctx.peakHour}시 전후라, 여유 있게 즐기시려면 이 시간을 피해 오시면 좋아요.`, `가장 붐비는 때는 보통 ${ctx.peakHour}시 전후이니, 여유 있게 이용하시려면 이 시간을 피해 방문해 주십시오.`)
     : '';
   // 기간은 첫 문장에 이미 있으니 여기서는 '기간 중'으로 줄인다
@@ -250,16 +324,27 @@ export function makeDraft(op, input, ctx) {
     T('처음 오시는 분도, 자주 오시는 분도 모두 반가워요.', '처음 오시는 분도, 자주 오시는 분도 모두 환영합니다.'),
     T('함께 가고 싶은 분이 있다면 이 소식을 공유해 주세요.', '함께 방문하실 분께 이 소식을 공유해 주십시오.'),
     R(T('좋은 시간 보내실 수 있도록 정성껏 준비할게요.', '좋은 시간 보내실 수 있도록 정성껏 준비하겠습니다.'), T('자주 찾으시는 상품을 정성껏 준비할게요.', '자주 찾으시는 상품을 정성껏 준비하겠습니다.')),
+    ...(retail ? [T('유통기한과 보관 방법은 상품 포장에 적힌 내용을 확인해 주세요.', '유통기한과 보관 방법은 상품 포장에 적힌 내용을 확인해 주십시오.')] : []),
     T(`${store}에서 기다릴게요.`, `${store}에서 기다리겠습니다.`),
     T(`${R('메뉴와', '상품과')} 혜택은 매장 사정에 따라 바뀔 수 있으니 방문 전에 소식을 한 번 더 확인해 주세요.`, `${R('메뉴와', '상품과')} 혜택은 매장 사정에 따라 바뀔 수 있으니 방문 전에 소식을 한 번 더 확인해 주십시오.`),
   ];
   const place = (ctx.store.region || ctx.store.address || '').trim();   // 가입 때 적은 지역 (예전 계정은 주소)
   const addr = place ? `📍 ${store} · ${place}` : '';
 
+  // 소매는 전단처럼 한눈에: 상품·혜택·기간·시간·이용 방법을 줄로 뽑는다 (모두 점주 입력)
+  const flyer = retail ? [
+    `✔ 상품: ${items.join(' · ')}`,
+    benefit && `✔ 혜택: ${benefit}`,
+    period && `✔ 기간: ${period}`,
+    hours && `✔ 시간: ${op.type === 'slow' ? '평일 ' : ''}${hours}`,
+    ACTIONS[input.action] && `✔ 이용: ${ACTIONS[input.action].short}`,
+  ].filter(Boolean).join('\n') : '';
+
   const notes = [];
   let descUsed = desc;
   const build = (nPad, useTip) => [
     [first, pick(hooks[op.type], v), useTip ? tip : ''].filter(Boolean).join(' '),
+    flyer,
     descUsed,
     [condition, action].filter(Boolean).join(' '),
     [...pads.slice(0, Math.max(0, nPad - 1)), ...(nPad ? [pads[pads.length - 1]] : [])].join(' '),
@@ -278,14 +363,19 @@ export function makeDraft(op, input, ctx) {
     notes.push('덧붙인 설명이 길어 끝을 줄였습니다. 줄인 부분을 확인해 주세요.');
   }
 
-  // 제목 (30자 이내)
+  // 제목 (30자 이내) — 상품이 여럿이면 '첫 상품 등'
+  const tWhat = items.length > 1 ? `${items[0]} 등` : what;
+  const tCore = benefit ? `${tWhat} ${benefit}` : tWhat;
   const titles = {
-    slow: `평일${hours ? ` ${hours}` : ''}, ${core}`,
-    peak: `${hname} ${core}`,
-    vacation: `방학 맞이 ${core}`,
-    season: `${op.summer ? '여름' : '겨울'} ${R('메뉴', '상품')} ${core}`,
-    popular: `인기 상품 ${core}`,
-    revive: `다시 만나는 ${what}${benefit ? ` ${benefit}` : ''}`,
+    slow: `평일${hours ? ` ${hours}` : ''}, ${tCore}`,
+    peak: `${hname} ${tCore}`,
+    vacation: `방학 맞이 ${tCore}`,
+    season: `${op.summer ? '여름' : '겨울'} ${R('메뉴', '상품')} ${tCore}`,
+    popular: `인기 상품 ${tCore}`,
+    newitem: `${R('새 메뉴', '새로 들어온')} ${tCore}`,
+    stockin: `장보기 전 채워 둔 ${tCore}`,
+    clear: benefit ? `진열 정리 ${tCore}` : `진열 정리 전 ${tWhat}`,
+    revive: `다시 만나는 ${tWhat}${benefit ? ` ${benefit}` : ''}`,
   };
   let title = titles[op.type];
   if (title.length > 30) { title = title.slice(0, 29) + '…'; notes.push('제목이 30자를 넘어 줄였습니다.'); }
@@ -294,9 +384,9 @@ export function makeDraft(op, input, ctx) {
   // 지역은 가장 좁은 이름(구·동)을 쓴다: '서울 성동구' → 성동
   const area = (place.split(/\s+/).filter((w) => /[가-힣]/.test(w)).at(-1) || '').replace(/(특별시|광역시|시|군|구|동)$/, '');
   const typeTag = retail
-    ? { slow: '평일장보기', peak: hname || '휴일', vacation: '방학', season: '계절상품', revive: '추천상품', popular: '인기상품' }[op.type]
-    : { slow: '평일오후', peak: hname || '휴일', vacation: '방학', season: op.summer ? '여름메뉴' : '겨울메뉴', revive: '추천메뉴' }[op.type];
-  const tags = [...new Set([store, area && `${area}${R('맛집', '동네가게')}`, what, typeTag, (ctx.store.industry || '').split(/[,·\s]/)[0]]
+    ? { slow: '평일장보기', peak: hname || '휴일', vacation: '방학', season: '계절상품', revive: '추천상품', popular: '인기상품', newitem: '신상품', stockin: '퇴근길장보기', clear: '알뜰장보기' }[op.type]
+    : { slow: '평일오후', peak: hname || '휴일', vacation: '방학', season: op.summer ? '여름메뉴' : '겨울메뉴', revive: '추천메뉴', popular: '인기메뉴', newitem: '신메뉴' }[op.type];
+  const tags = [...new Set([store, area && `${area}${R('맛집', '동네가게')}`, items[0] || what, typeTag, (ctx.store.industry || '').split(/[,·\s]/)[0]]
     .filter(Boolean).map((s) => '#' + s.replace(/[\s·,()（）\[\]&+]/g, '')).filter((s) => s.length > 1))].slice(0, 5);
 
   // 짧은 버전
@@ -313,6 +403,8 @@ export function makeDraft(op, input, ctx) {
     if (hol.length) notes.push(`기간 중 평일 공휴일이 있습니다: ${hol.map((h) => `${dl(h.date)}(${WEEKDAYS[dow(h.date)]}) ${h.name}`).join(', ')}. 이날도 평일 혜택을 줄지 정해 주세요.`);
   }
   if (!benefit) notes.push('혜택(할인·증정)을 적지 않아 소식 글로만 썼습니다. 혜택이 있으면 적어 주세요.');
+  else if (ctx.discRate >= 0.1 && ctx.discMonth) notes.push(`지난달(${mk(ctx.discMonth)}) 할인이 이미 할인 전 매출의 ${Math.round(ctx.discRate * 100)}%였습니다. 혜택을 더하면 남는 돈이 줄어드니, 원가와 함께 할인 폭을 정해 주세요.`);
+  if (retail && op.type === 'stockin' && !hours) notes.push('시간을 비웠습니다. 상품을 채우는 시간(예: 15시)과 손님이 몰리는 시간을 적으면 퇴근길 손님에게 더 잘 맞습니다.');
   if (!action) notes.push('손님이 할 행동(방문·주문·예약 방법)을 고르지 않았습니다.');
   const inputBanned = BANNED.filter((w) => [what, benefit, desc].some((s) => s.includes(w)));
   if (inputBanned.length) notes.push(`입력한 내용에 쓰지 않는 말이 있습니다: ${inputBanned.join(', ')}. 고쳐 주세요.`);
@@ -337,11 +429,12 @@ export function makeDraft(op, input, ctx) {
   ];
 
   const unchecked = [
-    '영업시간, 재고, 실제 가격은 확인하지 못했습니다. 게시 전에 맞는지 봐 주세요.',
+    R('영업시간, 재고, 실제 가격은 확인하지 못했습니다. 게시 전에 맞는지 봐 주세요.', '재고·유통기한·실제 가격은 확인하지 못했습니다. 게시 전에 진열대에 상품이 있는지 봐 주세요.'),
     `사진은 넣지 않았습니다. ${R('메뉴', '상품·매장')} 사진을 함께 올리면 반응이 좋아집니다.`,
     '게시한 뒤 반응(조회·방문)은 다음 달 매출 자료로 리포트를 다시 받으면 비교할 수 있습니다.',
     '문장은 정해진 문장 틀로 만들었습니다. 매장 말투에 맞게 고쳐 쓰셔도 됩니다.',
   ];
 
-  return { title, body, tags, short, channel: CHANNELS[input.channel] || CHANNELS.naver, notes, checks, unchecked, createdAt: new Date().toISOString(), op: op.key, input };
+  const ch = CHANNELS[input.channel] || CHANNELS.naver;
+  return { title, body, tags, short, channel: { label: ch.label, tip: (retail && ch.tipR) || ch.tip }, notes, checks, unchecked, createdAt: new Date().toISOString(), op: op.key, input };
 }
