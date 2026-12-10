@@ -330,7 +330,9 @@ export function analyze(tables, settings = {}) {
   function monthModel(before) {
     const S = mSeries.filter((m) => m.month < before);
     if (S.length < 10) return null;
-    const feats = [['상품할인 중', (m) => (m.rate >= PROMO ? 1 : 0)], ['휴일 수', (m) => restN(m.month)], ...(hasVac ? [['방학 일수', (m) => vacN(m.month)]] : [])]
+    // 방학 일수: 일별 자료에 방학 효과가 보이거나 외식 매장일 때 (소매는 넣지 않는다)
+    const useVacM = hasVac || (cal.useVacation && settings.storeType && settings.storeType !== 'retail');
+    const feats = [['상품할인 중', (m) => (m.rate >= PROMO ? 1 : 0)], ['휴일 수', (m) => restN(m.month)], ...(useVacM ? [['방학 일수', (m) => vacN(m.month)]] : [])]
       .filter(([, f]) => new Set(S.map(f)).size > 1);
     if (!feats.length) return null;
     const m = ols(S.map((x) => feats.map(([, f]) => f(x))), S.map((x) => Math.log(x.sales / daysInMonth(x.month))), feats.map(([n]) => n));
@@ -382,8 +384,11 @@ export function analyze(tables, settings = {}) {
     const tot2 = mmP ? mmP.predict(tgt) : csP;
     const p2 = allocBy(tot2);
     const regPred = (rowFn, names) => {
-      const m = ols(tr.map((d) => rowFn(d)), tr.map((d) => Math.log(d.sales)), names);
-      return m ? te.map((d) => Math.exp(m.predict(rowFn(d))) * m.smear) : null;
+      // 학습 기간에 값이 변하지 않는 변수(예: 방학이 검증 달에만 있음)는 뺀다
+      const keep = names.map((_, j) => new Set(tr.map((d) => rowFn(d)[j])).size > 1);
+      const row = (d) => rowFn(d).filter((_, j) => keep[j]);
+      const m = ols(tr.map(row), tr.map((d) => Math.log(d.sales)), names.filter((_, j) => keep[j]));
+      return m ? te.map((d) => Math.exp(m.predict(row(d))) * m.smear) : null;
     };
     const pc = regPred((d) => coreRow(d), coreNames), pd = detail ? regPred((d) => detRow(d), detNames) : null;
     const res = (p) => (p ? { mape: mape(act, p), sumErr: sum(p) / A - 1 } : null);

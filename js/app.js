@@ -333,7 +333,7 @@ $('#settings-form').addEventListener('submit', (e) => {
 // ── 리포트 요청 ──────────────────────────────────────
 function openReport(tables, store, checks, fileInfo, settings, { demo = false } = {}) {
   const monthly = (tables.daily || []).length < 28 && canMonthly(tables);
-  const res = monthly ? analyzeMonthly(tables, settings) : analyze(tables, settings);
+  const res = monthly ? analyzeMonthly(tables, settings) : analyze(tables, { ...settings, storeType: store?.storeType });
   if (res.error) { toast(res.error, true); return null; }
   $('#report-slot').innerHTML = monthly ? renderMonthly(res, { store, checks, fileInfo, demo }) : renderReport(res, { store, checks, fileInfo, demo });
   $('#to-mkt').hidden = demo || !current();
@@ -364,7 +364,7 @@ $('#request').addEventListener('click', () => {
 const demoType = () => document.querySelector('input[name=demo-type]:checked')?.value === 'retail' ? 'retail' : 'food';
 $('#demo').addEventListener('click', () => { const t = demoType(); openReport(demoTables(t), DEMO_STORES[t], [], [], {}, { demo: true }); });
 $('#to-mkt').addEventListener('click', () => { openHome(); $('#svc2').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-$('#back').addEventListener('click', () => (current() ? openHome() : show('login')));
+for (const id of ['#back', '#back2']) $(id)?.addEventListener('click', () => (current() ? openHome() : show('login')));
 $('#print').addEventListener('click', () => window.print());
 
 // ── 서비스 2: AI 마케팅·홍보 ─────────────────────────
@@ -524,7 +524,7 @@ function showDraft(slot, d, regen) {
 // 가상 매장으로 서비스 2 미리 보기 — 로그인 없이, 아무것도 저장하지 않는다
 function openMktDemo() {
   const t = demoType();
-  const r = analyze(demoTables(t), {});
+  const r = analyze(demoTables(t), { storeType: t });
   if (r.error) { toast(r.error, true); return; }
   const h = buildHandoff(r, t);
   const store = { ...DEMO_STORES[t], name: DEMO_STORES[t].name.replace(/\s*\(예시\)$/, '') };
@@ -540,7 +540,7 @@ function openMktDemo() {
 }
 
 $('#demo-mkt').addEventListener('click', openMktDemo);
-$('#mkt-back').addEventListener('click', () => (current() ? openHome() : show('login')));
+for (const id of ['#mkt-back', '#mkt-back2']) $(id)?.addEventListener('click', () => (current() ? openHome() : show('login')));
 
 // 시작
 if (current()) openHome(); else show('login');

@@ -132,6 +132,8 @@ export function renderReport(r, ctx) {
   for (const c of r.clusters) monthNotes.push(`<b>${esc(c.name)} 연휴(${dlabel(c.from)}~${dlabel(c.to)})</b> ${c.n}일에만 ${억(c.sales)}(그달 매출의 ${Math.round(c.share * 100)}%)이 나왔습니다.`);
   for (let i = 1; i < M.length; i++) {
     const a = M[i - 1], b = M[i];
+    // 며칠뿐인 달(예: 1일 하루)은 평일이나 휴일이 아예 없을 수 있다 — 비교하지 않는다
+    if (!a.full || !b.full || !a.weekdayAvg || !b.weekdayAvg || !a.restAvg || !b.restAvg) continue;
     const wd = b.weekdayAvg / a.weekdayAvg - 1, rs = b.restAvg / a.restAvg - 1;
     monthNotes.push(`${mlabel(a.month)} → ${mlabel(b.month)}: 평일 일평균 ${만(a.weekdayAvg)} → ${만(b.weekdayAvg)}원(${P0(wd)}), 휴일 일평균 ${만(a.restAvg)} → ${만(b.restAvg)}원(${P0(rs)}).`);
   }
@@ -314,7 +316,7 @@ export function renderReport(r, ctx) {
   const tlMethod = MMo
     ? `월 자료 ${MMo.n}개월(${mlabel(MMo.from)}~${mlabel(MMo.to)})로 만든 <b>월 회귀식</b> ln(하루 평균 실매출) = ${MMo.names.join(' + ')}${promoC ? ` — 상품할인(할인율 3% 이상) 중인 달은 매출이 약 ${P0(promoX - 1)}(p ${pv(promoC.p)})` : ''}`
     : `<b>${TL.pattern ? mlabel(TL.pattern) : '최근 4주'} 요일별 하루 평균 × 그 달 달력</b>(요일·공휴일 수). 월 자료가 10개월 이상 쌓이면 상품할인·휴일 수로 월 회귀식을 만듭니다(지금 ${TL.nMonths}개월)`;
-  const tlBT = TB ? `<b>검증.</b> ${mlabel(TB.prev)}까지 자료로 ${mlabel(TB.month)}을 맞혀 보니 ${errTxt(TB.two)}가 났습니다(월 총액을 정확히 알 때 날짜 배분만의 오차는 하루 ${(TB.alloc.mape * 100).toFixed(1)}%). 같은 달을 일별 회귀로 맞히면 하루 ${(regBest.mape * 100).toFixed(1)}% 차이입니다.${regBest.mape + 0.02 < TB.two.mape ? ' <b>이 매장은 일별 회귀가 더 잘 맞았으니</b> 부록의 회귀 예측도 함께 보십시오.' : ''}` : '꽉 찬 달이 2개월 이상 쌓이면 지난달을 맞혀 보는 검증이 나옵니다.';
+  const tlBT = TB ? `<b>검증.</b> ${mlabel(TB.prev)}까지 자료로 ${mlabel(TB.month)}을 맞혀 보니 ${errTxt(TB.two)}가 났습니다(월 총액을 정확히 알 때 날짜 배분만의 오차는 하루 ${(TB.alloc.mape * 100).toFixed(1)}%). ${regBest ? `같은 달을 일별 회귀로 맞히면 하루 ${(regBest.mape * 100).toFixed(1)}% 차이입니다.` : ''}${regBest && regBest.mape + 0.02 < TB.two.mape ? ' <b>이 매장은 일별 회귀가 더 잘 맞았으니</b> 부록의 회귀 예측도 함께 보십시오.' : ''}` : '꽉 찬 달이 2개월 이상 쌓이면 지난달을 맞혀 보는 검증이 나옵니다.';
   const tlHtml = `<p><b>예측 방법(2단계).</b> ① 월 총액: ${tlMethod}. ② 날짜 배분: ${TL.pattern ? mlabel(TL.pattern) : '최근 4주'} 요일별 매출 비율로 월 총액을 날짜에 나눕니다(평일 공휴일은 따로).</p>
     <p>${tlBT}</p>`;
   const btPlain = bt ? `<b>얼마나 맞나.</b> ${dlabel(bt.trainTo)}까지 자료로 그다음 2주(${dlabel(bt.from)}~${dlabel(bt.to)})를 맞혀 보니, 하루 평균 ${(bt.mape * 100).toFixed(0)}% 차이 났고 2주 합계는 실제보다 ${Math.abs(bt.sumErr * 100).toFixed(0)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 나왔습니다.${bt.sumErr > 0.03 ? ' 최근 하락이 모델보다 가팔랐다는 뜻이라, <b>기준 예측은 낙관적일 수 있습니다</b>.' : bt.sumErr < -0.03 ? ' 최근 흐름이 모델보다 좋았다는 뜻이라, 기준 예측은 보수적일 수 있습니다.' : ''}${spanNote}` : spanNote;

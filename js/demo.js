@@ -1,6 +1,8 @@
 // 가상 매장 데모 자료 — 공개 화면에서 리포트를 보여 주기 위한 가짜 숫자.
 // 실제 매장 자료와 무관하다. 같은 씨앗값·같은 달이면 언제나 같은 자료가 나온다.
 // 날짜는 '오늘'의 지난 3개월로 맞춘다 — 예측이 늘 앞날을 가리키도록.
+// 그 앞 9개월은 월별현황(월 합계)만 둔다 — 월 회귀(상품할인 중·휴일 수·방학 일수)를 보여 주기 위해.
+// 소매 예시는 일별 자료 4개월 전부터 상품할인(할인 전 매출의 약 15%)을 시작해 매출이 약 20% 오른 가상 매장이다.
 
 import { makeCalendar, addDays, daysInMonth, dow, nextMonth } from './calendar.js';
 
@@ -55,17 +57,21 @@ export function demoTables(type = 'food', today = new Date().toISOString().slice
   for (let m = start.slice(0, 7); m <= end.slice(0, 7); m = nextMonth(m, 1)) periods.push(m);
   const daily = [];
   let d = start, i = 0;
+  const promoFrom = nextMonth(start.slice(0, 7), -4); // 소매: 상품할인 시작 달
+  // 하루 매출(로그). 소매는 토요일·금요일이 높고 일요일은 평일과 비슷한 무인 가게 모양, 외식은 쉬는 날·방학에 크게 는다.
+  const dayLog = (d, t, g, promo) => retail
+    ? 13.85 - (promo ? 0 : 0.18) + 0.22 * (dow(d) === 6 ? 1 : 0) + 0.15 * (dow(d) === 5 && !cal.isPublicHoliday(d) ? 1 : 0) + 0.03 * (dow(d) === 0 ? 1 : 0) + 0.01 * t + 0.09 * g
+    : Math.log(2.6e6) + 0.95 * (cal.isRestDay(d) ? 1 : 0) + 0.18 * (cal.isVacation(d) ? 1 : 0) - 0.015 * t + (dow(d) === 5 ? 0.15 : 0) + 0.11 * g;
   // 소매 예시에는 '평소와 크게 다른 날'을 하루 넣는다 (가상의 결제기 고장 같은 날)
   const oddDay = addDays(start, 52);
   while (d <= end) {
-    const rest = cal.isRestDay(d), vac = cal.isVacation(d);
     const t = i / 30;
-    const lg = retail
-      ? 13.85 + 0.1 * (rest ? 1 : 0) + 0.04 * (dow(d) === 5 ? 1 : 0) + 0.01 * t + 0.09 * gauss(r) + (d === oddDay ? -0.9 : 0)
-      : Math.log(2.6e6) + 0.95 * (rest ? 1 : 0) + 0.18 * (vac ? 1 : 0) - 0.06 * t + (dow(d) === 5 ? 0.15 : 0) + 0.11 * gauss(r);
+    const lg = dayLog(d, t, gauss(r), true) + (retail && d === oddDay ? -0.9 : 0);
     const sales = Math.round(Math.exp(lg) / 100) * 100;
     const orders = Math.round(sales / ((retail ? 11000 : 9500) + 600 * gauss(r)));
-    daily.push({ date: d, sales, orders });
+    // 소매: 상품할인 금액(할인 전 매출의 약 15%)
+    const discount = retail ? Math.round(sales * (0.15 + 0.02 * gauss(r)) / 0.85 / 100) * 100 : undefined;
+    daily.push(retail ? { date: d, sales, orders, discount } : { date: d, sales, orders });
     d = addDays(d, 1); i++;
   }
   const MENU_ = retail ? RETAIL : MENU;
@@ -98,7 +104,23 @@ export function demoTables(type = 'food', today = new Date().toISOString().slice
       channels.push({ period: p, channel: '포스', sub: '', delivery: '전체', orders: ord(pos), sales: pos, discount: 0 });
     }
   });
-  return { daily, products, hourly, hourlyProducts, channels, summaries: [] };
+  // 월별현황: 일별 자료 앞 9개월(가상 일별 매출을 만들어 합친 값) + 일별 자료로 꽉 찬 달
+  const r2 = rng(seed + (retail ? 150 : 50));
+  const monthly = [];
+  for (let k = 9; k >= 1; k--) {
+    const m = nextMonth(start.slice(0, 7), -k), promo = retail && m >= promoFrom;
+    let sales = 0;
+    for (let x = 1; x <= daysInMonth(m); x++) sales += Math.round(Math.exp(dayLog(`${m}-${String(x).padStart(2, '0')}`, 0, gauss(r2), promo)) / 100) * 100;
+    const rate = promo ? 0.15 + 0.01 * gauss(r2) : retail ? 0.004 : 0;
+    const discount = Math.round(sales * rate / (1 - rate) / 100) * 100;
+    monthly.push({ month: m, sales, orders: Math.round(sales / (retail ? 11000 : 9500)), gross: sales + discount, discount });
+  }
+  for (const p of periods.filter((p) => p < end.slice(0, 7) || end.endsWith(String(daysInMonth(p))))) {
+    const ds = daily.filter((x) => x.date.startsWith(p));
+    const sales = ds.reduce((s, x) => s + x.sales, 0), discount = ds.reduce((s, x) => s + (x.discount || 0), 0);
+    monthly.push({ month: p, sales, orders: ds.reduce((s, x) => s + x.orders, 0), gross: sales + discount, discount });
+  }
+  return { daily, products, hourly, hourlyProducts, channels, monthly, summaries: [] };
 }
 
 export const DEMO_STORES = {
