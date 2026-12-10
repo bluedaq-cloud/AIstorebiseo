@@ -6,7 +6,7 @@ import { loadFiles } from './adapters.js';
 import { analyze } from './analysis.js';
 import { renderReport } from './report.js';
 import { DEFAULT_VACATIONS } from './calendar.js';
-import { demoTables, DEMO_STORE } from './demo.js';
+import { demoTables, DEMO_STORES } from './demo.js';
 import { buildHandoff, makeDraft, ACTION_OPTIONS, CHANNELS } from './marketing.js';
 import { mergeData, slimData, monthCoverage } from './store.js';
 
@@ -45,27 +45,22 @@ function nextId() {
   return `test${String(n).padStart(2, '0')}`;
 }
 
-function softCheck(f) {
-  // 형식이 틀려도 가입은 된다. 대신 '확인 필요'로 표시만 한다.
-  const flags = [];
-  if (!f.name.trim()) flags.push('매장명');
-  if (!f.industry.trim()) flags.push('업종');
-  if (!f.address.trim()) flags.push('주소');
-  if (!/^0\d{1,2}-?\d{3,4}-?\d{4}$/.test(f.phone.replace(/\s/g, ''))) flags.push('연락처');
-  return flags;
-}
+// 매장 구분: food(외식) / retail(소매). 예전 계정은 업종 글자로 짐작한다.
+const RETAIL_RE = /편의|마트|슈퍼|무인|소매|반찬|정육|과일|청과|문구|잡화|약국|화장품|생활용품|밀키트|아이스크림/;
+const typeOf = (u) => u?.storeType || (RETAIL_RE.test(u?.industry || '') ? 'retail' : 'food');
+const TYPE_LABEL = { food: '외식 매장', retail: '소매 매장' };
 
 $('#signup-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const fd = new FormData(e.target);
-  const f = Object.fromEntries(['name', 'industry', 'address', 'phone'].map((k) => [k, String(fd.get(k) || '')]));
-  if (!fd.get('consent')) { toast('개인정보 수집·이용 동의에 체크해 주세요.', true); return; }
+  // 연락처·주소는 받지 않는다. 매장명·업종·지역은 선택이며 이 브라우저에만 저장된다.
+  const f = Object.fromEntries(['name', 'industry', 'region'].map((k) => [k, String(fd.get(k) || '').trim()]));
   const id = nextId();
-  const u = { id, ...f, check: softCheck(f), consentAt: new Date().toISOString(), createdAt: new Date().toISOString(),
+  const u = { id, ...f, storeType: fd.get('storeType') === 'retail' ? 'retail' : 'food', createdAt: new Date().toISOString(),
     settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] } };
   saveUsers([...users(), u]);
   e.target.reset();
-  $('#issued').innerHTML = `<b>${id}</b> 아이디가 만들어졌습니다. 비밀번호는 안내받은 <b>테스트 공통 비밀번호</b>입니다.${u.check.length ? `<br><small>확인 필요: ${u.check.join(', ')} — 나중에 고쳐도 됩니다.</small>` : ''}`;
+  $('#issued').innerHTML = `<b>${id}</b> 아이디가 만들어졌습니다(${TYPE_LABEL[u.storeType]}). 비밀번호는 안내받은 <b>시범 공통 비밀번호</b>입니다.`;
   $('#issued').hidden = false;
   $('#login-form [name=id]').value = id;
   $('#login-form').scrollIntoView({ behavior: 'smooth', block: 'start' });   // 휴대폰에서는 로그인 칸이 위에 있다
@@ -103,7 +98,9 @@ function openHome() {
   const u = current();
   if (!u) { show('login'); return; }
   $('#who').textContent = `${u.name || '이름 없는 매장'} · ${u.id}`;
-  $('#store-info').innerHTML = `<b>${esc(u.name || '(매장명 없음)')}</b> · ${esc(u.industry || '업종 미입력')} · ${esc(u.address || '주소 미입력')}${u.check?.length ? ` <span class="tag warn">확인 필요: ${esc(u.check.join(', '))}</span>` : ''}`;
+  const place = u.region || u.address || '';
+  $('#store-info').innerHTML = `<b>${esc(u.name || '(매장명 없음)')}</b> · ${TYPE_LABEL[typeOf(u)]}${u.industry ? `(${esc(u.industry)})` : ''}${place ? ` · ${esc(place)}` : ''}`;
+  for (const r of document.querySelectorAll('input[name=homeType]')) r.checked = r.value === typeOf(u);
   const saved = loadData(u.id);
   session = saved || { tables: null, checks: [], fileInfo: [] };
   pendingBatch = null;
@@ -221,6 +218,15 @@ $('#clear-data').addEventListener('click', () => {
   localStorage.removeItem(K.data(current().id)); session = { tables: null, checks: [], fileInfo: [] }; pendingBatch = null; renderFiles();
 });
 
+// 매장 구분 바꾸기 — 다음 리포트부터 할 일·보충 기준이 달라진다
+for (const r of document.querySelectorAll('input[name=homeType]')) r.addEventListener('change', () => {
+  const all = users(); const u = all.find((x) => x.id === current()?.id);
+  if (!u || !r.checked) return;
+  u.storeType = r.value; saveUsers(all);
+  openHome();
+  toast(`${TYPE_LABEL[r.value]}으로 바꿨습니다. 리포트를 다시 요청하면 반영됩니다.`);
+});
+
 // 설정: 방학·공휴일
 function renderSettings(u) {
   const s = u.settings || {};
@@ -263,11 +269,11 @@ $('#request').addEventListener('click', () => {
   btn.disabled = true; btn.textContent = '클과장이 리포트를 만드는 중…';
   setTimeout(() => {
     try {
-      const res = openReport(session.tables, { ...u, vacationsSet: u.settings?.vacationsSet }, session.checks, session.fileInfo, u.settings);
+      const res = openReport(session.tables, { ...u, storeType: typeOf(u), vacationsSet: u.settings?.vacationsSet }, session.checks, session.fileInfo, u.settings);
       if (res) {
         // 서비스 1 완료 → 홍보 기회를 서비스 2로 넘긴다
         const first = !loadJSON(K.handoff(u.id));
-        localStorage.setItem(K.handoff(u.id), JSON.stringify(buildHandoff(res)));
+        localStorage.setItem(K.handoff(u.id), JSON.stringify(buildHandoff(res, typeOf(u))));
         toast(first ? '서비스 2 · AI 마케팅·홍보가 열렸습니다. 리포트 위의 버튼으로 이동하세요.' : '홍보 기회를 새 리포트 기준으로 바꿨습니다.');
       }
     }
@@ -276,15 +282,18 @@ $('#request').addEventListener('click', () => {
   }, 30);
 });
 
-$('#demo').addEventListener('click', () => openReport(demoTables(), DEMO_STORE, [], [], {}, { demo: true }));
+const demoType = () => document.querySelector('input[name=demo-type]:checked')?.value === 'retail' ? 'retail' : 'food';
+$('#demo').addEventListener('click', () => { const t = demoType(); openReport(demoTables(t), DEMO_STORES[t], [], [], {}, { demo: true }); });
 $('#to-mkt').addEventListener('click', () => { openHome(); $('#svc2').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 $('#back').addEventListener('click', () => (current() ? openHome() : show('login')));
 $('#print').addEventListener('click', () => window.print());
 
 // ── 서비스 2: AI 마케팅·홍보 ─────────────────────────
 // 로그인한 매장(입력·초안을 저장)과 가상 매장 미리 보기(저장 안 함)가 같은 화면 코드를 쓴다.
-const DEMO_MKT_STORE = { id: 'demo', name: '가상 복합매장', industry: '카페·외식', address: '가상시 가상구' };
-const DEMO_MKT_SAMPLE = { what: '아메리카노', benefit: '1+1', action: 'kiosk', channel: 'naver', tone: 'friendly' };
+const DEMO_MKT_SAMPLE = {
+  food: { what: '아메리카노', benefit: '1+1', action: 'kiosk', channel: 'naver', tone: 'friendly' },
+  retail: { what: '오늘의 반찬 3종', benefit: '2팩 구매 시 1,000원 할인', action: 'self', channel: 'naver', tone: 'friendly' },
+};
 
 function renderSvc2() {
   const u = current();
@@ -302,7 +311,7 @@ function renderSvc2() {
       <ul class="lockedlist">
         <li>한산한 평일 시간 → 손님을 늘리는 글</li>
         <li>다가오는 휴일·방학 → 맞이 글</li>
-        <li>비중이 커질 계절 상품, 줄어든 상품 → 알리는 글</li>
+        <li>${typeOf(u) === 'retail' ? '잘 팔리는 상품, 줄어든 상품 → 알리는 글' : '비중이 커질 계절 상품, 줄어든 상품 → 알리는 글'}</li>
       </ul>
       <button disabled>홍보글 만들기</button>`;
     return;
@@ -310,7 +319,7 @@ function renderSvc2() {
   s2.textContent = '열림'; s2.className = 'tag ok';
   box.classList.remove('locked');
   mountMkt(box, {
-    key: 'home', handoff: h, store: u, settings: u.settings, saved: loadJSON(K.post(u.id)),
+    key: 'home', handoff: h, store: { ...u, storeType: typeOf(u) }, settings: u.settings, saved: loadJSON(K.post(u.id)),
     save: (d) => localStorage.setItem(K.post(u.id), JSON.stringify(d)),
     intro: `<p>${h.createdAt.slice(5, 10).replace('-', '/')} 리포트에서 넘겨받은 <b>홍보 기회 ${h.ops.length}가지</b>입니다. 하나를 고르고 알릴 내용을 적으면 클과장이 게시글 초안을 씁니다. <b>게시는 점주님이 직접</b> 합니다.</p>`,
   });
@@ -429,14 +438,18 @@ function showDraft(slot, d, regen) {
 
 // 가상 매장으로 서비스 2 미리 보기 — 로그인 없이, 아무것도 저장하지 않는다
 function openMktDemo() {
-  const r = analyze(demoTables(), {});
+  const t = demoType();
+  const r = analyze(demoTables(t), {});
   if (r.error) { toast(r.error, true); return; }
-  const h = buildHandoff(r);
+  const h = buildHandoff(r, t);
+  const store = { ...DEMO_STORES[t], name: DEMO_STORES[t].name.replace(/\s*\(예시\)$/, '') };
+  if (t === 'retail') { const pop = h.ops.findIndex((o) => o.key === 'popular'); if (pop > 0) h.ops.unshift(...h.ops.splice(pop, 1)); }
   const m = mountMkt($('#mkt-demo-slot'), {
-    key: 'demo', handoff: h, store: DEMO_MKT_STORE, settings: {}, demo: true,
-    intro: `<p class="demo-note">가상 매장 <b>${esc(DEMO_MKT_STORE.name)}</b>의 2026년 2~4월 <b>가상 매출</b>로 만든 리포트에서 넘겨받은 홍보 기회 ${h.ops.length}가지입니다. 날짜는 예시입니다. 홍보 기회와 아래 칸을 바꿔 가며 초안을 만들어 보세요. <b>이 화면의 입력은 저장하지 않습니다.</b></p>`,
+    key: 'demo', handoff: h, store, settings: {}, demo: true,
+    intro: `<p class="demo-note">가상 ${TYPE_LABEL[t]} <b>${esc(store.name)}</b>의 지난 3개월 <b>가상 매출</b>로 만든 리포트에서 넘겨받은 홍보 기회 ${h.ops.length}가지입니다. 숫자와 상품은 모두 예시입니다. 홍보 기회와 아래 칸을 바꿔 가며 초안을 만들어 보세요. <b>이 화면의 입력은 저장하지 않습니다.</b></p>`,
   });
-  for (const [k, v] of Object.entries(DEMO_MKT_SAMPLE)) m.form.elements[k].value = v;
+  const sample = { ...DEMO_MKT_SAMPLE[t], ...(t === 'retail' ? { what: h.ops[0].what || DEMO_MKT_SAMPLE.retail.what } : {}) };
+  for (const [k, v] of Object.entries(sample)) m.form.elements[k].value = v;
   m.make(false, false);
   show('mktdemo');
 }

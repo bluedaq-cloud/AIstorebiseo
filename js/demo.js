@@ -1,7 +1,8 @@
 // 가상 매장 데모 자료 — 공개 화면에서 리포트를 보여 주기 위한 가짜 숫자.
-// 실제 매장 자료와 무관하다. 같은 씨앗값이면 언제나 같은 자료가 나온다.
+// 실제 매장 자료와 무관하다. 같은 씨앗값·같은 달이면 언제나 같은 자료가 나온다.
+// 날짜는 '오늘'의 지난 3개월로 맞춘다 — 예측이 늘 앞날을 가리키도록.
 
-import { makeCalendar, addDays, daysInMonth, dow } from './calendar.js';
+import { makeCalendar, addDays, daysInMonth, dow, nextMonth } from './calendar.js';
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
@@ -21,40 +22,83 @@ const MENU = [
   ['가상놀이터(3층)', '이용권', '주말 종일 이용권', 18000, 3, -0.4], ['가상놀이터(3층)', '이용권', '평일 2시간 이용권', 9000, 2, 0],
 ];
 
-export function demoTables(seed = 7) {
-  const r = rng(seed);
+const RETAIL = [
+  // [구역, 카테고리, 상품, 가격, 기본 비중, 계절성] — 무인 반찬·간편식 가게 (가상)
+  ['가상 무인마켓', '반찬', '오늘의 반찬 3종', 10000, 16, 0], ['가상 무인마켓', '반찬', '멸치볶음', 5000, 5, 0],
+  ['가상 무인마켓', '반찬', '진미채무침', 5500, 4, 0], ['가상 무인마켓', '반찬', '계란장조림', 6000, 4, 0],
+  ['가상 무인마켓', '반찬', '시금치나물', 4000, 3, -0.1], ['가상 무인마켓', '반찬', '깍두기', 6500, 3, 0],
+  ['가상 무인마켓', '국·찌개', '된장찌개 밀키트', 8000, 6, -0.3], ['가상 무인마켓', '국·찌개', '부대찌개 밀키트', 11000, 6, -0.3],
+  ['가상 무인마켓', '국·찌개', '미역국', 6000, 3, -0.2], ['가상 무인마켓', '간편식', '제육볶음 도시락', 7500, 6, 0],
+  ['가상 무인마켓', '간편식', '김밥 2줄', 6000, 5, 0.1], ['가상 무인마켓', '간편식', '닭가슴살 샐러드', 7000, 3, 0.3],
+  ['가상 무인마켓', '음료', '생수 2L', 1500, 3, 0.4], ['가상 무인마켓', '음료', '탄산음료', 2000, 3, 0.3],
+  ['가상 무인마켓', '음료', '두유 팩', 1200, 2, 0], ['가상 무인마켓', '간식', '아이스크림', 2000, 2, 0.6],
+  ['가상 무인마켓', '간식', '과자 묶음', 3000, 2, 0], ['가상 무인마켓', '간식', '컵라면', 1800, 3, -0.2],
+  ['가상 무인마켓', '생활', '키친타월', 3500, 0.6, 0], ['가상 무인마켓', '생활', '건전지 4입', 5000, 0.15, 0],
+  ['가상 무인마켓', '생활', '고무장갑', 3000, 0.1, 0], ['가상 무인마켓', '간식', '수제 쿠키', 4500, 0.12, 0],
+];
+
+// 지난 3개월(이번 달 제외)
+function lastThreeMonths(today) {
+  const cur = today.slice(0, 7);
+  return [3, 2, 1].map((k) => nextMonth(cur, -k));
+}
+// 따뜻한 정도 (7~8월 1, 1~2월 -1) — 계절 상품 비중을 움직인다
+const warm = (ym) => Math.cos((2 * Math.PI * (+ym.slice(5) - 7.5)) / 12);
+
+export function demoTables(type = 'food', today = new Date().toISOString().slice(0, 10), seed = 7) {
+  const retail = type === 'retail';
+  const r = rng(seed + (retail ? 100 : 0));
   const cal = makeCalendar();
-  const start = '2026-02-01', end = '2026-04-30';
+  // 3개월 전 1일부터 어제까지 — 예측이 늘 오늘 이후를 가리키도록
+  const start = `${lastThreeMonths(today)[0]}-01`, end = addDays(today, -1);
+  const periods = [];
+  for (let m = start.slice(0, 7); m <= end.slice(0, 7); m = nextMonth(m, 1)) periods.push(m);
   const daily = [];
   let d = start, i = 0;
+  // 소매 예시에는 '평소와 크게 다른 날'을 하루 넣는다 (가상의 결제기 고장 같은 날)
+  const oddDay = addDays(start, 52);
   while (d <= end) {
     const rest = cal.isRestDay(d), vac = cal.isVacation(d);
     const t = i / 30;
-    const base = 2.6e6 * Math.exp(0.95 * (rest ? 1 : 0) + 0.18 * (vac ? 1 : 0) - 0.06 * t + (dow(d) === 5 ? 0.15 : 0) + 0.11 * gauss(r));
-    const sales = Math.round(base / 100) * 100;
-    const orders = Math.round(sales / (9500 + 600 * gauss(r)));
+    const lg = retail
+      ? 13.85 + 0.1 * (rest ? 1 : 0) + 0.04 * (dow(d) === 5 ? 1 : 0) + 0.01 * t + 0.09 * gauss(r) + (d === oddDay ? -0.9 : 0)
+      : Math.log(2.6e6) + 0.95 * (rest ? 1 : 0) + 0.18 * (vac ? 1 : 0) - 0.06 * t + (dow(d) === 5 ? 0.15 : 0) + 0.11 * gauss(r);
+    const sales = Math.round(Math.exp(lg) / 100) * 100;
+    const orders = Math.round(sales / ((retail ? 11000 : 9500) + 600 * gauss(r)));
     daily.push({ date: d, sales, orders });
     d = addDays(d, 1); i++;
   }
-  const periods = ['2026-02', '2026-03', '2026-04'];
+  const MENU_ = retail ? RETAIL : MENU;
   const products = [], hourly = [], hourlyProducts = [], channels = [];
-  const hourShape = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 8, 11, 10, 9, 8, 8, 9, 8, 7, 6, 4, 2, 0];
-  periods.forEach((p, k) => {
+  const hourShape = retail
+    ? [2, 1.5, 1, 0.6, 0.4, 0.4, 0.8, 2, 3, 3, 3, 4, 5, 4, 4, 5, 7, 9, 11, 10, 8, 6, 4, 3]
+    : [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 8, 11, 10, 9, 8, 8, 9, 8, 7, 6, 4, 2, 0];
+  // 상품·시간대·채널은 POS 월별 내보내기처럼 다 끝난 달만 만든다 (이번 달은 일별만)
+  periods.filter((p) => p < end.slice(0, 7) || end.endsWith(String(daysInMonth(p)))).forEach((p, k) => {
     const total = daily.filter((x) => x.date.startsWith(p)).reduce((s, x) => s + x.sales, 0);
-    const w = MENU.map((m) => m[4] * Math.exp(m[5] * k * 0.5) * (m[2].includes('주말 종일') ? Math.exp(-0.45 * k) : 1) * (1 + 0.08 * gauss(r)));
+    const w = MENU_.map((m) => m[4] * Math.exp(m[5] * warm(p) * 1.2) * (m[2].includes('주말 종일') ? Math.exp(-0.45 * k) : 1) * (1 + 0.08 * gauss(r)));
     const W = w.reduce((s, x) => s + x, 0);
-    MENU.forEach((m, j) => {
+    MENU_.forEach((m, j) => {
       const amount = Math.round(total * w[j] / W / m[3]) * m[3];
       products.push({ period: p, zone: m[0], category: m[1], product: m[2], qty: amount / m[3], amount });
     });
-    const hs = hourShape.map((h, hh) => h * (hh >= 15 && hh <= 18 ? Math.exp(-0.12 * k) : 1));
+    const hs = hourShape.map((h, hh) => h * (!retail && hh >= 15 && hh <= 18 ? Math.exp(-0.12 * k) : 1));
     const H = hs.reduce((s, x) => s + x, 0);
-    hs.forEach((h, hour) => { if (h) hourly.push({ period: p, hour, qty: Math.round(total / 9500 * h / H), amount: Math.round(total * h / H) }); });
-    channels.push({ period: p, channel: '키오스크', sub: '', delivery: '전체', orders: 0, sales: Math.round(total * 0.72), discount: 0 });
-    channels.push({ period: p, channel: '스마트주문', sub: 'QR주문(매장)', delivery: '전체', orders: 0, sales: Math.round(total * 0.2), discount: 0 });
-    channels.push({ period: p, channel: '포스', sub: '', delivery: '전체', orders: 0, sales: total - Math.round(total * 0.72) - Math.round(total * 0.2), discount: 0 });
+    const per = retail ? 11000 : 9500;
+    hs.forEach((h, hour) => { if (h) hourly.push({ period: p, hour, qty: Math.round(total / per * h / H), amount: Math.round(total * h / H) }); });
+    if (!retail) {
+      const ord = (v) => Math.round(v / 9500);
+      const kiosk = Math.round(total * 0.72), qr = Math.round(total * 0.2), pos = total - kiosk - qr;
+      channels.push({ period: p, channel: '키오스크', sub: '', delivery: '전체', orders: ord(kiosk), sales: kiosk, discount: 0 });
+      channels.push({ period: p, channel: '스마트주문', sub: 'QR주문(매장)', delivery: '전체', orders: ord(qr), sales: qr, discount: 0 });
+      channels.push({ period: p, channel: '포스', sub: '', delivery: '전체', orders: ord(pos), sales: pos, discount: 0 });
+    }
   });
   return { daily, products, hourly, hourlyProducts, channels, summaries: [] };
 }
 
-export const DEMO_STORE = { id: 'demo', name: '가상 복합매장 (데모)', industry: '카페·외식', vacationsSet: true };
+export const DEMO_STORES = {
+  food: { id: 'demo', name: '가상 복합매장 (예시)', storeType: 'food', industry: '카페·외식', region: '가상시 가상구', vacationsSet: true },
+  retail: { id: 'demo', name: '가상 무인마켓 (예시)', storeType: 'retail', industry: '무인 반찬·간편식', region: '가상시 가상구', vacationsSet: true },
+};
+export const DEMO_STORE = DEMO_STORES.food;

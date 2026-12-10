@@ -83,6 +83,10 @@ export function renderReport(r, ctx) {
   const holX = Math.exp(hol.b), vacX = vac ? Math.exp(vac.b) : null, trM = Math.exp(tr.b) - 1;
   // 휴일·방학·추세로 잘 설명되지 않는 매장(설명력 30% 미만) — '쉬는 날 장사'라고 단정하지 않는다
   const weakFit = core.r2 < 0.3, weakHol = holX < 1.15;
+  // 매장 구분: 외식(인력·메뉴·발주) / 소매(보충·진열·이상 매출) — 같은 숫자, 다른 쓰임
+  const retail = store.storeType === 'retail';
+  const prep = retail ? '보충·진열 점검' : '인력·재고';
+  const noOrders = !M.some((m) => m.orders > 0);
   const fM = r.firstM, lM = r.lastM;
   const ordChg = fM.orders ? lM.orders / fM.orders - 1 : null;
   const tkChg = fM.ticket && lM.ticket ? lM.ticket / fM.ticket - 1 : null;
@@ -115,9 +119,12 @@ export function renderReport(r, ctx) {
   const scope = `분석 대상: ${zoneNames ? `${esc(zoneNames)} ` : ''}${r.meta.zones.length ? `${r.meta.zones.length}개 구역, ` : ''}${dlabel(r.meta.first).replace('/', '월 ')}일 ~ ${dlabel(r.meta.last).replace('/', '월 ')}일 (${r.meta.nDays}일). 금액은 모두 실매출(할인·제외 차감 후, 부가세 포함) 기준입니다.`;
 
   // ── 1부 ──
-  const monthRows = M.map((m) => [mlabel(m.month), m.days, 백만(m.sales), m.mom == null ? '-' : P(m.mom), m.orders.toLocaleString(), 원(m.ticket), 백만(m.dailyAvg), `${Math.round(m.weekendShare * 100)}%`]);
+  // 주문건수가 자료에 없으면 0으로 채우지 않고 칸을 뺀다
+  const ordCells = (o, t) => (noOrders ? [] : [o ? o.toLocaleString() : '자료 없음', 원(t)]);
+  const monthHead = ['월', '영업일', '실매출(백만 원)', '전월 대비', ...(noOrders ? [] : ['주문건수', '객단가(원)']), '일평균(백만 원)', '주말 매출 비중'];
+  const monthRows = M.map((m) => [mlabel(m.month) + (m.full ? '' : ` <small>(${m.days}일)</small>`), m.days, 백만(m.sales), m.mom == null ? '-' : P(m.mom), ...ordCells(m.orders, m.ticket), 백만(m.dailyAvg), `${Math.round(m.weekendShare * 100)}%`]);
   monthRows.push({ hl: true, cells: ['합계', sum(M, (m) => m.days), 백만(F.pastTotal), M.length > 1 ? `${P(lM.sales / fM.sales - 1)}<small>(${mlabel(fM.month)}→${mlabel(lM.month)})</small>` : '-',
-    sum(M, (m) => m.orders).toLocaleString(), 원(F.pastTotal / sum(M, (m) => m.orders)), 백만(F.pastTotal / sum(M, (m) => m.days)), `${Math.round(sum(M, (m) => m.weekendShare * m.sales) / F.pastTotal * 100)}%`] });
+    ...ordCells(sum(M, (m) => m.orders), F.pastTotal / sum(M, (m) => m.orders)), 백만(F.pastTotal / sum(M, (m) => m.days)), `${Math.round(sum(M, (m) => m.weekendShare * m.sales) / F.pastTotal * 100)}%`] });
   const monthNotes = [];
   for (const c of r.clusters) monthNotes.push(`<b>${esc(c.name)} 연휴(${dlabel(c.from)}~${dlabel(c.to)})</b> ${c.n}일에만 ${억(c.sales)}(그달 매출의 ${Math.round(c.share * 100)}%)이 나왔습니다.`);
   for (let i = 1; i < M.length; i++) {
@@ -128,14 +135,14 @@ export function renderReport(r, ctx) {
 
   const ratioRest = r.byDow.find((d) => d.dow === 6)?.ratio || 0;
   const typeLabel = ratioRest >= 2 ? '주말·휴일형' : ratioRest <= 1.2 ? '평일형' : '균형형';
-  const dowRows = [1, 2, 3, 4, 5, 6, 0].map((i) => r.byDow[i]).map((d) => [d.name, 만(d.avg), d.ratio ? `${d.ratio.toFixed(2)}배` : '-', Math.round(d.orders).toLocaleString(), 원(d.ticket)]);
+  const dowRows = [1, 2, 3, 4, 5, 6, 0].map((i) => r.byDow[i]).map((d) => [d.name, 만(d.avg), d.ratio ? `${d.ratio.toFixed(2)}배` : '-', ...(noOrders ? [] : [Math.round(d.orders).toLocaleString(), 원(d.ticket)])]);
   const pubNote = r.pubDays.length ? `평일에 걸린 공휴일: ${r.pubDays.map((p) => `${dlabelW(p.date)} ${esc(p.name)} ${만(p.sales)}원(평소 같은 요일의 ${p.ratio.toFixed(1)}배)`).join(' · ')}.` : '';
 
   let hourHtml = '';
   if (r.hourly && r.hourly.single) {
     const H = r.hourly;
     hourHtml = `<h3>시간대별 매출 (${mlabel(H.from)})</h3>
-      <p>매출이 가장 큰 시간은 ${H.top3.map((x) => `<b>${x.hour}시</b>(${(x.share * 100).toFixed(1)}%)`).join(', ')}입니다. 시간대 자료가 한 달뿐이라 달 사이 변화는 다음 달 자료를 올리면 보여 드립니다.</p>
+      <p>매출이 가장 큰 시간은 ${H.top3.map((x) => `<b>${x.hour}시</b>(${(x.share * 100).toFixed(1)}%)`).join(', ')}입니다.${retail && r.night ? ` 밤 22시~아침 6시 매출이 ${Math.round(r.night.share * 100)}%입니다.${r.night.quietHour != null ? ` 낮 시간 중 가장 한산한 때는 ${r.night.quietHour}시라 보충·청소에 알맞습니다.` : ''}` : ''} 시간대 자료가 한 달뿐이라 달 사이 변화는 다음 달 자료를 올리면 보여 드립니다.</p>
       ${bars(H.rows.filter((x) => x.share >= 0.01).map((x) => ({ label: `${x.hour}시`, value: x.b })), { note: '시간대별 매출 · 비중 1% 미만 시간 제외' })}`;
   } else if (r.hourly) {
     const H = r.hourly;
@@ -152,19 +159,42 @@ export function renderReport(r, ctx) {
     const zHead = ['구역', ...PR.periods.map((p) => `${mlabel(p)}(백만 원)`), `${mlabel(PR.to)} 비중`, ...(one ? [] : [chg])];
     const top = PR.zones[0], worst = [...PR.zones].sort((a, b) => a.change - b.change)[0];
     prodHtml = `<h3>구역·카테고리·상품 구조${one ? ` (${mlabel(PR.to)})` : ''}</h3>
-      <p><b>${esc(top.zone)}</b>${josa(top.zone, '이', '가')} 매출의 ${Math.round(top.share * 100)}%를 차지${one ? '합니다.' : `하고, 가장 크게 줄어든 곳은 <b>${esc(worst.zone)}</b>(${P0(worst.change)})입니다.`}${one ? ' 상품 자료가 한 기간뿐이라 기간 사이 변화는 비워 두었습니다.' : ''}</p>
-      ${PR.zones.length > 1 || !one ? table(zHead, PR.zones.map((z) => [esc(z.zone), ...z.by.map(백만), `${Math.round(z.share * 100)}%`, ...(one ? [] : [P0(z.change)])])) : ''}
-      ${PR.categories.length > 1 || !one ? table(['카테고리', `${mlabel(PR.to)}(백만 원)`, '비중', ...(one ? [] : [chg])], PR.categories.filter((c) => c.share >= 0.005).slice(0, 10).map((c) => [esc(c.category), 백만(c.last), `${(c.share * 100).toFixed(1)}%`, ...(one ? [] : [P0(c.change)])])) : ''}
+      <p>${PR.zones.length > 1 ? `<b>${esc(top.zone)}</b>${josa(top.zone, '이', '가')} 매출의 ${Math.round(top.share * 100)}%를 차지${one ? '합니다.' : `하고, 가장 크게 줄어든 곳은 <b>${esc(worst.zone)}</b>(${P0(worst.change)})입니다.`}` : ''}${one ? ' 상품 자료가 한 기간뿐이라 기간 사이 변화는 비워 두었습니다.' : ''}</p>
+      ${PR.zones.length > 1 ? table(zHead, PR.zones.map((z) => [esc(z.zone), ...z.by.map(백만), `${Math.round(z.share * 100)}%`, ...(one ? [] : [P0(z.change)])])) : ''}
+      ${PR.categories.length > 1 ? table(['카테고리', `${mlabel(PR.to)}(백만 원)`, '비중', ...(one ? [] : [chg])], PR.categories.filter((c) => c.share >= 0.005).slice(0, 10).map((c) => [esc(c.category), 백만(c.last), `${(c.share * 100).toFixed(1)}%`, ...(one ? [] : [P0(c.change)])])) : ''}
       <p>${mlabel(PR.to)} 매출 상위 10개 상품이 전체의 ${Math.round(PR.top10Share * 100)}%입니다.${PR.unsold ? ` 메뉴에 있지만 ${mlabel(PR.to)}에 한 개도 안 팔린 상품이 ${PR.unsold}개 있습니다(메뉴 정리 후보).` : ''}</p>
       ${table(['순위', '상품', '카테고리', '매출(백만 원)', '수량', ...(one ? [] : [`${chg} 수량`])], PR.top10.map((i, k) => [k + 1, esc(i.name), esc(i.category), 백만(i.amount), i.qty.toLocaleString(), ...(one ? [] : [P0(i.qtyChange)])]))}
       <ul>${one ? '' : PR.held.length ? `<li><b>버틴 상품</b>: ${PR.held.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}
       ${!one && PR.dropped.length ? `<li><b>급감 상품</b>: ${PR.dropped.map((i) => `${esc(i.name)}(${P0(i.qtyChange)})`).join(', ')}</li>` : ''}</ul>`;
   }
 
+  // 소매: 상품 회전과 보충 기준
+  let retailHtml = '';
+  const RT = r.retail;
+  if (retail && RT) {
+    const g = RT.abc;
+    const n1 = (v) => (v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1));
+    retailHtml = `<h3 id="s-restock">상품 회전과 보충 기준 <small>${mlabel(RT.period)} 기준</small></h3>
+      <p>상품 ${RT.nItems}개 중 <b>${g.A.n}개(A등급)가 매출의 ${Math.round(g.A.share * 100)}%</b>를 냅니다. B등급 ${g.B.n}개(${Math.round(g.B.share * 100)}%), C등급 ${g.C.n}개(${Math.round(g.C.share * 100)}%). A등급은 빠지지 않게, C등급은 자리·발주를 줄이는 쪽으로 보십시오.</p>
+      <p>아래 '다음 7일 예상'은 ${mlabel(RT.period)} 하루 평균 판매량에 ${Math.abs(RT.factor - 1) < 0.03 ? '7을 곱한 값입니다(앞으로 7일 매출 전망이 평소와 비슷함)' : `앞으로 7일 매출 전망(평소 대비 ${RT.factor > 1 ? '+' : ''}${Math.round((RT.factor - 1) * 100)}%)을 반영한 값입니다`}. <b>재고 자료가 없어 품절 위험은 계산하지 않았습니다</b> — 현재 재고와 비교해 모자란 상품부터 채우십시오.</p>
+      ${table(['상품', '분류', '등급', '하루 평균 판매', '다음 7일 예상(개)', '다음 14일 예상(개)'], RT.restock.map((i) => [esc(i.name), esc(i.category), i.grade, n1(i.perDay), i.next7.toLocaleString(), i.next14.toLocaleString()]))}
+      ${RT.nSlow ? `<p><b>진열 정리 후보 ${RT.nSlow}개</b> — 하루 0.1개 미만(열흘에 1개 미만) 팔렸습니다: ${RT.slow.slice(0, 6).map((i) => `${esc(i.name)}(${RT.nDays}일간 ${i.qty}개)`).join(', ')}${RT.nSlow > 6 ? ' 등' : ''}.${RT.unsold ? ` 한 개도 안 팔린 상품도 ${RT.unsold}개 있습니다.` : ''}</p>` : ''}`;
+  }
+
+  // 평소와 크게 달랐던 날
+  let oddHtml = '';
+  if (r.unusual?.length) {
+    const why = retail ? '결제기·키오스크 오류, 결품, 냉장고 고장, 도난, 주변 행사' : '휴무·단축 영업, 단체 손님·행사, 날씨, 결제 오류';
+    oddHtml = `<h3>평소와 크게 달랐던 날</h3>
+      <p>같은 요일·휴일·추세로 계산한 예상과 차이가 특히 컸던 날입니다. 원인(${why} 등)을 확인해 두면 다음 예측과 대비에 도움이 됩니다.</p>
+      ${table(['날짜', '실매출(만 원)', '예상(만 원)', '예상 대비'], r.unusual.map((u) => [`${dlabelW(u.date)}${u.hol ? ` ${esc(u.hol)}` : ''}`, 만(u.sales), 만(u.expected), `${u.ratio.toFixed(2)}배`]))}`;
+  }
+
   let chanHtml = '';
   if (r.channels) {
     const C = r.channels;
-    chanHtml = `<h3>주문 채널 (${mlabel(C.period)})</h3>${table(['채널', '세부', '주문건수', '실매출(백만 원)', '비중'], C.rows.map((c) => [esc(c.channel), esc(c.sub || '-'), c.orders.toLocaleString(), 백만(c.sales), `${(c.share * 100).toFixed(1)}%`]))}${C.discount ? `<p>할인 합계 ${원(C.discount)}원.</p>` : ''}`;
+    const cOrd = C.rows.some((c) => c.orders > 0);   // 주문건수가 없는 자료면 0 대신 칸을 뺀다
+    chanHtml = `<h3>주문 채널 (${mlabel(C.period)})</h3>${table(['채널', '세부', ...(cOrd ? ['주문건수'] : []), '실매출(백만 원)', '비중'], C.rows.map((c) => [esc(c.channel), esc(c.sub || '-'), ...(cOrd ? [c.orders ? c.orders.toLocaleString() : '자료 없음'] : []), 백만(c.sales), `${(c.share * 100).toFixed(1)}%`]))}${C.discount ? `<p>할인 합계 ${원(C.discount)}원.</p>` : ''}`;
   }
 
   // ── 2부 ──
@@ -194,7 +224,14 @@ export function renderReport(r, ctx) {
 
   // ── 실행 제안 ──
   const acts = [];
-  if (r.hourly && r.hourly.worst.length) {
+  const lowOdd = (r.unusual || []).filter((u) => u.ratio < 0.7);
+  if (retail && RT) {
+    const top = RT.restock.slice(0, 3);
+    acts.push(`<b>보충 기준 정하기.</b> 다음 7일 예상 판매량: ${top.map((i) => `${esc(i.name)} ${i.next7.toLocaleString()}개`).join(', ')}. 현재 재고와 비교해 모자란 것부터 채우십시오(재고 자료가 없어 품절 여부는 확인하지 못했습니다).`);
+    if (lowOdd.length) acts.push(`<b>${lowOdd.map((u) => dlabel(u.date)).join(', ')} 매출 확인.</b> 예상의 ${lowOdd.map((u) => `${u.ratio.toFixed(1)}배`).join(', ')}였습니다. 결제기·키오스크 오류, 결품, 냉장고 고장이 있었는지 확인하십시오.`);
+    if (RT.nSlow) acts.push(`<b>진열 정리 후보 ${RT.nSlow}개.</b> 열흘에 1개도 안 팔린 상품입니다(예: ${RT.slow.slice(0, 3).map((i) => esc(i.name)).join(', ')}). 자리를 차지하거나 유통기한이 짧다면 발주를 줄이거나 빼는 것을 검토하십시오.`);
+  }
+  if (r.hourly && r.hourly.worst.length && r.hourly.worst[0].change < -0.1) {
     const ws = r.hourly.worst.filter((w) => w.hour >= 11 && w.hour <= 20).map((w) => w.hour).sort((a, b) => a - b);
     const hrs = ws.length ? `${ws[0]}~${ws[ws.length - 1] + 1}시` : `${r.hourly.worst[0].hour}시`;
     const lowWork = lo.days.filter((d) => !d.rest);
@@ -206,12 +243,14 @@ export function renderReport(r, ctx) {
     const t3 = [...r.hourly.top3].sort((a, b) => a.hour - b.hour);
     const near = t3.at(-1).hour - t3[0].hour === 2;
     const hrs = near ? `${t3[0].hour}~${t3.at(-1).hour + 1}시` : t3.map((x) => `${x.hour}시`).join('·');
-    acts.push(`<b>${hrs} 준비 집중.</b> ${mlabel(r.hourly.from)} 매출의 ${Math.round(sum(t3, (x) => x.share) * 100)}%가 이 세 시간에 나왔습니다. 이 시간 전에 인력·준비를 맞추고, 그 밖의 한산한 시간은 홍보·정비에 쓰십시오.`);
+    acts.push(retail
+      ? `<b>${hrs} 전에 보충 끝내기.</b> ${mlabel(r.hourly.from)} 매출의 ${Math.round(sum(t3, (x) => x.share) * 100)}%가 이 세 시간에 나왔습니다. 인기 상품은 이 시간 전에 채우고, 보충·청소는 ${r.night?.quietHour != null ? `${r.night.quietHour}시처럼 ` : ''}한산한 시간에 하십시오.`
+      : `<b>${hrs} 준비 집중.</b> ${mlabel(r.hourly.from)} 매출의 ${Math.round(sum(t3, (x) => x.share) * 100)}%가 이 세 시간에 나왔습니다. 이 시간 전에 인력·준비를 맞추고, 그 밖의 한산한 시간은 홍보·정비에 쓰십시오.`);
   }
   if (!weakHol && (F.peaks.length || F.vacStarts.length)) {
     const vals = F.peaks.map((p) => p.value).filter(Boolean);
     const when = [...F.peaks.map((p) => dlabelW(p.date)), ...(F.vacStarts.length ? [`${F.vacStarts.map(dlabel).join(', ')} 이후 방학`] : [])].join(', ');
-    acts.push(`<b>피크 구간 대비.</b> ${when}에 인력·재고를 주말 수준으로 맞추십시오.${vals.length ? ` 평일 공휴일 하루 예상 매출은 약 ${만(Math.min(...vals))}~${만(Math.max(...vals))}원입니다.` : ''}`);
+    acts.push(`<b>피크 구간 대비.</b> ${when}에 ${retail ? '앞서 인기 상품 보충을 주말 수준으로 해 두십시오' : '인력·재고를 주말 수준으로 맞추십시오'}.${vals.length ? ` 평일 공휴일 하루 예상 매출은 약 ${만(Math.min(...vals))}~${만(Math.max(...vals))}원입니다.` : ''}`);
   }
   if (r.products && r.products.from !== r.products.to) {
     const wz = [...r.products.zones].sort((a, b) => a.change - b.change)[0];
@@ -222,8 +261,10 @@ export function renderReport(r, ctx) {
   if (pf) {
     const ice = pf.items.filter((i) => /ICE|아이스/i.test(i.name)), hot = pf.items.filter((i) => /HOT|핫/i.test(i.name));
     const qr = (list) => { const t = [0, 1, 2].map((k) => sum(list, (i) => i.q[k] || 0)); return `${Math.min(...t).toLocaleString()}~${Math.max(...t).toLocaleString()}`; };
-    if (ice.length && hot.length) acts.push(`<b>음료 재고를 계절에 맞게.</b> 주요 ICE 음료는 월 ${qr(ice)}잔, HOT 음료는 ${qr(hot)}잔으로 봅니다. 컵·얼음·원두 발주를 이에 맞추십시오.`);
+    if (!retail && ice.length && hot.length) acts.push(`<b>음료 재고를 계절에 맞게.</b> 주요 ICE 음료는 월 ${qr(ice)}잔, HOT 음료는 ${qr(hot)}잔으로 봅니다. 컵·얼음·원두 발주를 이에 맞추십시오.`);
   }
+
+  if (!retail && lowOdd.length) acts.push(`<b>${lowOdd.map((u) => dlabel(u.date)).join(', ')} 매출 확인.</b> 예상의 ${lowOdd.map((u) => `${u.ratio.toFixed(1)}배`).join(', ')}였습니다. 휴무·단축 영업이나 결제 오류였다면 다음 예측에서 빼고 보십시오.`);
 
   // ── 한계 ──
   const nM = M.length;
@@ -266,19 +307,26 @@ export function renderReport(r, ctx) {
   const busy2 = two.filter((d) => d.level === '바쁨'), slow2 = two.filter((d) => d.level === '한산');
   const weakNote = weakFit ? ' 이 매장은 날짜에 따른 차이가 작아 예측이 평소 수준에 가깝습니다. 범위를 넉넉히 보세요.' : '';
   const biasNote = D.bt && D.bt.sumErr > 0.03 ? ` 최근 검증에서 실제보다 ${Math.round(D.bt.sumErr * 100)}% 높게 맞혔으니 <b>범위 아래쪽</b>에 가깝게 보세요.` : D.bt && D.bt.sumErr < -0.03 ? ` 최근 검증에서 실제보다 ${Math.round(-D.bt.sumErr * 100)}% 낮게 맞혔으니 범위 위쪽에 가깝게 보세요.` : '';
-  const prevM = M.length > 1 ? M[M.length - 2] : null;
+  const iL = M.indexOf(lM), prevM = iL > 0 ? M[iL - 1] : null;
   const lastLine = prevM
     ? `<b>${mlabel(lM.month)} 실매출 ${억(lM.sales)}</b>, ${mlabel(prevM.month)}보다 ${P0(lM.sales / prevM.sales - 1)}. 평일 하루 평균 ${만(prevM.weekdayAvg)} → ${만(lM.weekdayAvg)}원(${P0(lM.weekdayAvg / prevM.weekdayAvg - 1)}), 휴일 하루 평균 ${만(prevM.restAvg)} → ${만(lM.restAvg)}원(${P0(lM.restAvg / prevM.restAvg - 1)}).`
     : `<b>${mlabel(lM.month)} 실매출 ${억(lM.sales)}</b>. 다음 달 자료를 올리면 비교가 나옵니다.`;
   const ownerHtml = `
   <section id="s-owner" class="owner">
     <h2>점주 한 장 <small>이것만 보셔도 됩니다</small></h2>
-    ${stale}
+    ${ctx.demo ? '<div class="stale demo"><b>가상 매장 예시입니다.</b> 숫자는 모두 만든 값이며 실제 매장과 관계없습니다. 날짜는 오늘에 맞춰 지난 3개월로 만들었습니다.</div>' : ''}
+    ${ctx.demo ? '' : stale}
     <div class="o-card">
       <h3>앞으로 2주 예상 매출 <small>${dlabel(two[0].date)}~${dlabel(two[13].date)}</small></h3>
       <div class="days">${two.map(dayCell).join('')}</div>
-      <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 인력·재고를 주말 수준으로.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 홍보·정비에 쓰기 좋습니다.` : ''}${weakNote}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
+      <p class="note">1주차 ${만(D.weeks[0].기준)}원 · 2주차 ${만(D.weeks[1].기준)}원.${busy2.length ? ` <b>바쁜 날 ${busy2.length}일</b>(${busy2.map((d) => dlabel(d.date)).join(', ')})은 ${retail ? '전날까지 보충을 앞당기세요' : '인력·재고를 주말 수준으로'}.` : ''}${slow2.length ? ` 한산한 날 ${slow2.length}일은 ${retail ? '진열 정리·청소' : '홍보·정비'}에 쓰기 좋습니다.` : ''}${weakNote}${biasNote} <a href="#s-d4">4주 전체 보기 →</a></p>
+      <p class="note small">근거: 자료 ${M.length}개월(${r.meta.nDays}일)${D.bt ? ` · 최근 2주 검증에서 하루 평균 ${Math.round(D.bt.mape * 100)}% 차이` : ''}. 범위는 하루 매출이 대략 10번 중 8번 들어오는 폭입니다.</p>
     </div>
+    ${retail && RT ? `<div class="o-card">
+      <h3>보충 우선 상품 <small>다음 7일 예상 판매량</small></h3>
+      ${table(['상품', '하루 평균', '7일 예상(개)'], RT.restock.slice(0, 8).map((i) => [esc(i.name), i.perDay >= 10 ? Math.round(i.perDay).toLocaleString() : i.perDay.toFixed(1), i.next7.toLocaleString()]))}
+      <p class="note">재고 자료가 없어 품절 위험은 계산하지 않았습니다. 현재 재고와 비교해 주세요. <a href="#s-restock">전체 보기 →</a></p>
+    </div>` : ''}
     ${acts.length ? `<div class="o-card">
       <h3>할 일 ${Math.min(3, acts.length)}가지</h3>
       <ol class="todo">${acts.slice(0, 3).map((a) => `<li>${a}</li>`).join('')}</ol>
@@ -297,10 +345,10 @@ export function renderReport(r, ctx) {
     <div class="rp-kicker">클과장 매출 리포트</div>
     <h1>${esc(store.name || '내 매장')} 매출 분석 · ${range} 예측</h1>
     <div class="rp-period">자료 <b>${dlabel(r.meta.first)}~${dlabel(r.meta.last)}</b> (${r.meta.nDays}일) · 예측 <b>${dlabel(D.from)}부터</b> 4주 날짜별, ${range} 월별</div>
-    <div class="rp-meta">${gen} 작성 · ${esc(store.id || '')}${store.industry ? ` · ${esc(store.industry)}` : ''} · ${fileInfo.length ? `파일 ${fileInfo.length}개` : '가상 자료'}${checks.length ? ` · 검산 ${checks.filter((c) => c.ok).length}/${checks.length} 일치` : ''}</div>
+    <div class="rp-meta">${gen} 작성 · ${esc(store.id || '')} · ${retail ? '소매 매장' : '외식 매장'}${store.industry ? `(${esc(store.industry)})` : ''} · ${fileInfo.length ? `파일 ${fileInfo.length}개` : '가상 자료'}${checks.length ? ` · 검산 ${checks.filter((c) => c.ok).length}/${checks.length} 일치` : ''}</div>
   </header>
 
-  <nav class="rp-toc">${[['s-owner', '점주 한 장'], ['s0', '핵심 요약'], ['s1', '1부 지난 매출'], ['s2', '2부 예측'], ['s-d4', '4주 날짜별'], ['s3', '실행 제안'], ['s4', '한계'], ['s5', '확인하지 못한 것'], ['s6', '부록']].map(([id, t]) => `<a href="#${id}">${t}</a>`).join('')}</nav>
+  <nav class="rp-toc">${[['s-owner', '점주 한 장'], ['s0', '핵심 요약'], ['s1', '1부 지난 매출'], ...(retail && RT ? [['s-restock', '보충 기준']] : []), ['s2', '2부 예측'], ['s-d4', '4주 날짜별'], ['s3', '실행 제안'], ['s4', '한계'], ['s5', '확인하지 못한 것'], ['s6', '부록']].map(([id, t]) => `<a href="#${id}">${t}</a>`).join('')}</nav>
   ${ownerHtml}
 
   <section id="s0" class="rp-summary">
@@ -317,16 +365,18 @@ export function renderReport(r, ctx) {
   <section id="s1">
     <h2>1부. 지난 매출 핵심</h2>
     ${bars(M.map((m) => ({ label: mlabel(m.month), value: m.sales })), { note: '월별 실매출(백만 원)' })}
-    ${table(['월', '영업일', '실매출(백만 원)', '전월 대비', '주문건수', '객단가(원)', '일평균(백만 원)', '주말 매출 비중'], monthRows)}
+    ${table(monthHead, monthRows)}
     <ul>${monthNotes.map((n) => `<li>${n}</li>`).join('')}</ul>
 
     <h3>요일·공휴일 패턴</h3>
     <p>휴일(토·일) 하루가 평일(화~목) 하루의 <b>${ratioRest.toFixed(1)}배</b>를 파는 <b>'${typeLabel}'</b> 매장입니다. 아래는 ${esc(r.dowBasis)} 요일별 평균입니다.</p>
     ${bars([1, 2, 3, 4, 5, 6, 0].map((i) => r.byDow[i]).map((d) => ({ label: d.name, value: d.avg, tone: d.dow === 0 || d.dow === 6 ? 'accent' : '' })), { unit: (v) => 만(v), note: '요일별 일평균 실매출(만 원)' })}
-    ${table(['요일', '일평균 실매출(만 원)', '화~목 대비', '일평균 주문(건)', '객단가(원)'], dowRows)}
-    <p>${pubNote}${r.ticketCV < 0.05 ? ' 객단가는 요일과 거의 무관합니다. 매출 차이는 대부분 <b>몇 팀이 오느냐</b>에서 나옵니다.' : ''}</p>
+    ${table(['요일', '일평균 실매출(만 원)', '화~목 대비', ...(noOrders ? [] : ['일평균 주문(건)', '객단가(원)'])], dowRows)}
+    <p>${pubNote}${!noOrders && r.ticketCV < 0.05 ? ' 객단가는 요일과 거의 무관합니다. 매출 차이는 대부분 <b>몇 팀이 오느냐</b>에서 나옵니다.' : ''}</p>
+    ${oddHtml}
     ${hourHtml}
     ${prodHtml}
+    ${retailHtml}
     ${chanHtml}
   </section>
 

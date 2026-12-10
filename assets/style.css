@@ -233,3 +233,30 @@ details.stat summary { cursor: pointer; color: var(--ink2); font-weight: 600; fo
   table, .chart, .kpis { break-inside: avoid; }
   details > *:not(summary) { display: block; }
 }
+
+/* 매장 구분 (외식 / 소매) */
+.seg { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 6px; margin: 0 0 14px; display: grid; gap: 6px; }
+.seg legend { font-weight: 700; padding: 0 4px; font-size: 14px; }
+.seg legend small { font-weight: 400; color: var(--muted); }
+.seg label { display: flex; align-items: baseline; gap: 8px; margin: 0; font-weight: 600; cursor: pointer; }
+.seg label small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.seg input, .demo-type input { width: auto; margin: 0; accent-color: var(--blue); }
+@media (min-width: 640px) { #type-seg { grid-template-columns: 1fr 1fr; } }
+.demo-type { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 10px 0; font-size: 14px; }
+.demo-type > span { color: var(--muted); }
+.demo-type label { display: flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
+.notice { background: var(--hl); border: 1px solid #f3d6ae; border-radius: 10px; padding: 10px 12px; margin-top: 12px; }
+.notice p { margin: 4px 0 0; }
+details.trial { margin-top: 10px; }
+details.trial ul { margin: 8px 0 0; padding-left: 18px; }
+/* 휴대폰: 머리줄이 두 줄로 깨지지 않게, 매장 구분 이름은 한 줄로 */
+.brand, .beta, .who button, #who { white-space: nowrap; }
+.seg label { flex-wrap: wrap; }
+.seg label > small { flex-basis: 100%; padding-left: 24px; margin-top: -2px; }
+@media (max-width: 520px) {
+  .brand { font-size: 15px; gap: 6px; }
+  .brand-sub { display: none; }
+  #who { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: middle; font-size: 12px; }
+  .who { gap: 6px; }
+  .who .ghost { padding: 6px 8px; font-size: 12px; }
+}

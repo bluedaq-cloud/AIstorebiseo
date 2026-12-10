@@ -75,7 +75,10 @@ export function analyze(tables, settings = {}) {
 
   // ── 1부: 시간대 변화 (첫 달 → 마지막 달) ──────────────────
   let hourly = null;
-  const hPeriods = [...new Set(tables.hourly.map((h) => h.period))].sort();
+  // 일별 자료로 보아 달 일부만 있는 달(예: 이번 달)은 달끼리 비교에서 뺀다 — 합계가 작아 '급감'처럼 보이므로
+  const partial = new Set(months.filter((m) => !m.full).map((m) => m.month));
+  const keepFull = (ps) => { const f = ps.filter((p) => !partial.has(p)); return f.length ? f : ps; };
+  const hPeriods = keepFull([...new Set(tables.hourly.map((h) => h.period))].sort());
   if (hPeriods.length === 1) {
     // 한 달뿐이면 변화 대신 그 달의 시간대 분포만
     const a = hPeriods[0], H = tables.hourly.filter((h) => h.period === a), tot = sum(H, (h) => h.amount);
@@ -102,7 +105,7 @@ export function analyze(tables, settings = {}) {
   let products = null;
   // 달별 상품 자료가 있으면 그것을, 없으면 여러 달을 합친 파일(가장 최근 것 하나)을 기간 합계로 쓴다
   const allP = [...new Set(tables.products.map((p) => p.period))];
-  const single = allP.filter((p) => /^\d{4}-\d{2}$/.test(p)).sort();
+  const single = keepFull(allP.filter((p) => /^\d{4}-\d{2}$/.test(p)).sort());
   const pPeriods = single.length ? single : allP.filter((p) => /^\d{4}-\d{2}~\d{4}-\d{2}$/.test(p)).sort().slice(-1);
   if (pPeriods.length) {
     const pf = pPeriods[0], pl = pPeriods[pPeriods.length - 1];
@@ -281,11 +284,57 @@ export function analyze(tables, settings = {}) {
   });
   const daily4 = { model: useDet ? '세부' : '핵심', bt: useDet ? detBT : coreBT, days: ahead, weeks, from: ahead[0].date, to: ahead[27].date };
 
+  // ── 평소와 크게 달랐던 날 (이상 매출) ─────────────────────
+  // 같은 요일·휴일·추세로 계산한 예상값과 실제의 차이가 모델 오차의 2배를 넘은 날. 원인(행사·결품·기기 오류·날씨)은 점주가 확인한다.
+  const unusual = days.map((d, i) => ({ date: d.date, sales: d.sales, expected: Math.exp(dm.fitted[i]), e: y[i] - dm.fitted[i] }))
+    .filter((x) => Math.abs(x.e) > 2 * sig)
+    .map((x) => ({ ...x, ratio: x.sales / x.expected, hol: cal.holiday(x.date)?.name || null }))
+    .sort((a, b) => Math.abs(b.e) - Math.abs(a.e)).slice(0, 6).sort((a, b) => a.date.localeCompare(b.date));
+
+  // ── 소매: 상품 회전·보충 기준 ─────────────────────────────
+  // 재고 자료가 없으므로 '얼마나 팔릴지'까지만 계산한다. 품절 위험은 점주가 현재 재고와 비교한다.
+  let retail = null;
+  if (products) {
+    const pMonths = [...new Set(products.periods.flatMap((p) => {
+      const m = /^(\d{4}-\d{2})~(\d{4}-\d{2})$/.exec(p);
+      if (!m) return [p];
+      const out = []; for (let x = m[1]; x <= m[2]; x = nextMonth(x, 1)) out.push(x); return out;
+    }))];
+    const lastP = products.to;
+    const lastMonths = /~/.test(lastP) ? pMonths : [lastP];
+    const pDays = days.filter((d) => lastMonths.includes(d.month));
+    const nDays = pDays.length || lastMonths.reduce((s, m) => s + daysInMonth(m), 0);
+    const salesPerDay = pDays.length ? avg(pDays, (d) => d.sales) : null;
+    const next7 = sum(ahead.slice(0, 7), (d) => d.기준);
+    const factor = salesPerDay ? next7 / (salesPerDay * 7) : 1;
+    const L = products.byM[lastP];
+    const list = Object.entries(L).map(([name, v]) => ({ name, category: v.category, qty: v.qty, amount: v.amount, perDay: v.qty / nDays }))
+      .filter((i) => i.amount > 0).sort((a, b) => b.amount - a.amount);
+    const tot = sum(list, (i) => i.amount);
+    let cum = 0;
+    list.forEach((i) => { cum += i.amount; i.cum = cum / tot; i.grade = i.cum - i.amount / tot < 0.8 ? 'A' : i.cum - i.amount / tot < 0.95 ? 'B' : 'C'; });
+    const grade = (g) => { const xs = list.filter((i) => i.grade === g); return { n: xs.length, share: sum(xs, (i) => i.amount) / tot }; };
+    const restock = [...list].sort((a, b) => b.qty - a.qty).slice(0, 15)
+      .map((i) => ({ ...i, next7: Math.round(i.perDay * 7 * factor), next14: Math.round(i.perDay * 14 * factor) }));
+    const slow = list.filter((i) => i.perDay < 0.1).sort((a, b) => a.qty - b.qty);
+    retail = { period: lastP, nDays, factor, abc: { A: grade('A'), B: grade('B'), C: grade('C') }, nItems: list.length,
+      restock, slow: slow.slice(0, 10), nSlow: slow.length, unsold: products.unsold };
+  }
+  // 심야(22~06시) 매출 비중 — 무인 매장의 보충·점검 시간 판단용
+  let night = null;
+  if (hourly) {
+    const rows = hourly.rows, key = hourly.single ? 'b' : 'b';
+    const totH = sum(rows, (r) => r[key]);
+    const nightSum = sum(rows.filter((r) => r.hour >= 22 || r.hour < 6), (r) => r[key]);
+    const quiet = [...rows].filter((r) => r.hour >= 6 && r.hour < 22).sort((a, b) => a[key] - b[key])[0];
+    night = { share: totH ? nightSum / totH : 0, period: hourly.to, quietHour: quiet?.hour ?? null };
+  }
+
   return {
     meta: { first, last, nDays: days.length, months: months.map((m) => m.month), zones: products?.zones.map((z) => z.zone) || [],
       hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
     months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
-    hourly, products, channels,
+    hourly, products, channels, unusual, retail, night,
     model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac },
     forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
       peaks, vacStarts, lowMonth, highMonth, daily4 },

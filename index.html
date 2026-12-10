@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>AI 매장비서 클과장 — 테스트</title>
+<title>AI 매장비서 클과장 — 무료 시범</title>
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">클</span> AI 매장비서 <b>클과장</b> <span class="beta">테스트</span></div>
+  <div class="brand"><span class="logo">클</span> <span class="brand-sub">AI 매장비서</span> <b>클과장</b> <span class="beta">무료 시범</span></div>
   <div class="who" data-view="home"><span id="who"></span> <button id="logout" class="ghost">로그아웃</button></div>
 </header>
 
@@ -18,7 +18,12 @@
   <section data-view="login" class="view">
     <div class="hero">
       <h1>매출 엑셀을 올리면,<br><span>클과장이 앞날을 예측하고 홍보글</span>까지 써 드립니다.</h1>
-      <p>POS에서 내려받은 월별 매출 엑셀을 올리고 <b>리포트 요청</b>을 누르세요. 요일·휴일·방학 효과를 계산해 매출 흐름, 예측, 실행 제안을 한 장으로 정리합니다.</p>
+      <p>POS에서 내려받은 월별 매출 엑셀을 올리고 <b>리포트 요청</b>을 누르세요. 요일·휴일·방학 효과를 계산해 매출 흐름, 예측, 실행 제안을 한 장으로 정리합니다. <b>외식 매장</b>은 바쁜 날·시간과 메뉴 변화를, <b>소매 매장</b>은 상품별 보충 기준·진열 정리·평소와 다른 날을 중심으로 봅니다.</p>
+      <div class="demo-type" role="radiogroup" aria-label="미리 볼 매장">
+        <span>미리 볼 매장</span>
+        <label><input type="radio" name="demo-type" value="food" checked> 외식 매장 (가상 카페)</label>
+        <label><input type="radio" name="demo-type" value="retail"> 소매 매장 (가상 무인 반찬가게)</label>
+      </div>
       <div class="flow">
         <div class="flow-card">
           <span class="flow-icon s1" aria-hidden="true">📊<i>1</i></span>
@@ -37,7 +42,17 @@
           <button id="demo-mkt" class="secondary">가상 매장으로 마케팅·홍보 미리 보기</button>
         </div>
       </div>
-      <p class="safe">🔒 올린 자료는 <b>이 브라우저 안에서만</b> 처리됩니다. 인터넷 서버로 보내지 않습니다.</p>
+      <p class="safe">🔒 올린 자료와 가입 정보는 <b>이 브라우저 안에만</b> 저장·처리됩니다. 다온시스템을 포함해 어디에도 보내지 않습니다.</p>
+      <details class="guide trial"><summary>무료 시범 안내 — 기간·범위·자료 처리·유료 전환</summary>
+        <ul class="small">
+          <li><b>대상</b>: 다온시스템 고객 매장을 대상으로 한 제한된 무료 체험입니다.</li>
+          <li><b>범위</b>: ① AI 매출예측 리포트와 ② AI 마케팅·홍보 모두 무료입니다.</li>
+          <li><b>기간</b>: 시범 기간 동안 무료이며, 끝나기 전에 미리 알려 드립니다.</li>
+          <li><b>유료 전환</b>: 자동으로 유료로 바뀌지 않습니다. 정식 서비스는 따로 신청하실 때만 시작됩니다.</li>
+          <li><b>자료 처리</b>: 서버에 보관하는 자료가 없습니다. 자료는 이 브라우저에만 있고, '저장된 자료 지우기'로 언제든 지울 수 있습니다. 브라우저 기록을 지우면 함께 지워집니다.</li>
+          <li><b>예측</b>: 지난 매출로 계산한 참고값입니다. 실행 여부는 점주님이 정하십니다.</li>
+        </ul>
+      </details>
     </div>
     <div class="cards two">
       <form id="login-form" class="card">
@@ -48,14 +63,21 @@
         <p id="issued" class="issued" hidden></p>
       </form>
       <form id="signup-form" class="card">
-        <h2>테스트 가입 <small>4가지만, 정확하지 않아도 됩니다</small></h2>
-        <label>매장명 <input name="name" placeholder="예: 클과장 카페"></label>
-        <label>업종 <input name="industry" placeholder="예: 카페, 한식, 소매"></label>
-        <label>주소 <input name="address" placeholder="시·구 정도만 적어도 됩니다"></label>
-        <label>연락처 <input name="phone" placeholder="010-0000-0000"></label>
-        <label class="check"><input type="checkbox" name="consent"> <span>개인정보 수집·이용에 동의합니다 — 항목: 매장명·업종·주소·연락처 / 목적: 테스트 운영 연락 / 보관: 이 브라우저에만, 테스트 종료 시 삭제</span></label>
+        <h2>시범 가입 <small>매장 구분만 고르면 됩니다</small></h2>
+        <fieldset class="seg"><legend>매장 구분</legend>
+          <label><input type="radio" name="storeType" value="food" checked> 외식 매장 <small>카페·음식점·베이커리</small></label>
+          <label><input type="radio" name="storeType" value="retail"> 소매 매장 <small>편의점·무인매장·반찬가게</small></label>
+        </fieldset>
+        <label>매장명 <small>(선택)</small> <input name="name" placeholder="예: 클과장 카페"></label>
+        <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
+        <label>지역 <small>(선택 · 홍보글 해시태그에 씀)</small> <input name="region" placeholder="예: 서울 성동구"></label>
         <button type="submit">가입하고 아이디 받기</button>
-        <p class="muted small">아이디는 가입 순서대로 test01, test02 …로 정해집니다. 비밀번호는 안내받은 테스트 공통 비밀번호입니다.</p>
+        <div class="notice small">
+          <b>시범 계정 안내</b>
+          <p>로그인은 안내받은 <b>시범 공통 비밀번호</b>로 합니다. 같은 컴퓨터·브라우저를 쓰는 다른 사람도 이 아이디로 들어올 수 있으니 <b>공용 PC에서는 쓰지 마시고</b>, 다 쓴 뒤에는 '저장된 자료 지우기'를 눌러 주세요.</p>
+          <p>가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
+        </div>
+        <p class="muted small">아이디는 이 브라우저에서 가입한 순서대로 test01, test02 …로 정해집니다.</p>
       </form>
     </div>
   </section>
@@ -66,6 +88,10 @@
     <div class="svc-head"><span class="svc-no">서비스 1</span><h2>AI 매출예측 리포트</h2><span id="svc1-state" class="tag"></span></div>
     <div class="card step">
       <h2><span class="num">1</span> 매출 자료 올리기</h2>
+      <fieldset class="seg" id="type-seg"><legend>매장 구분 <small>리포트의 할 일·보충 기준이 달라집니다</small></legend>
+        <label><input type="radio" name="homeType" value="food"> 외식 매장 <small>바쁜 날·시간, 메뉴, 인력·발주</small></label>
+        <label><input type="radio" name="homeType" value="retail"> 소매 매장 <small>상품 보충 기준, 진열 정리, 평소와 다른 날</small></label>
+      </fieldset>
       <p>POS 관리자 화면에서 내려받은 엑셀(.xlsx)을 <b>파일 이름 그대로</b> 올리세요. <b>한 달씩 올려도 쌓입니다</b> — 새 달은 더해지고, 같은 달을 다시 올리면 새 파일로 바뀝니다. 처음에는 지난 2~3개월치를 올려 주세요.</p>
       <details class="guide"><summary>POS에서 어떤 파일을 받나요?</summary>
         <p class="small">매출 리포트 메뉴에서 기간을 <b>한 달</b>로 정하고 엑셀로 내려받습니다. 메뉴 이름은 POS마다 조금씩 다릅니다.</p>
@@ -124,7 +150,7 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
-<footer class="site-foot">AI 매장비서 클과장 · 테스트 서비스 · 다온시스템 · 숫자는 코드가, 문장은 클과장이, 결정은 점주가.</footer>
+<footer class="site-foot">AI 매장비서 클과장 · 무료 시범 서비스 · 다온시스템 · 숫자는 코드가, 문장은 클과장이, 결정은 점주가.</footer>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
