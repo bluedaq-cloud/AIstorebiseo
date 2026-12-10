@@ -134,7 +134,15 @@ export function ols(X, y, names) {
   const V = inv.map((r) => Sm[0].map((_, j) => r.reduce((s, v, m) => s + v * Sm[m].reduce((t, u, q) => t + u * inv[q][j], 0), 0)));
   const hac = { lag: L, coefs: beta.map((b, j) => { const se = Math.sqrt(Math.max(0, V[j][j]) * n / df); const t = b / se; return { name: coefs[j].name, se, t, p: tPValue(Math.abs(t), df) }; }) };
 
-  return { n, k, df, coefs, beta, r2, adjR2: adj, sst, sse, ssr: sst - sse, F, Fp: fPValue(F, k, df), dw: dwNum / sse, resid, fitted, bg, hac,
+  // 잔차 정규성(Jarque-Bera, χ²(2)) · 등분산(Breusch-Pagan Koenker형: 잔차²를 설명변수로 회귀, n·R² ~ χ²(k))
+  const em = resid.reduce((a, v) => a + v, 0) / n;
+  const m2 = resid.reduce((a, v) => a + (v - em) ** 2, 0) / n, m3 = resid.reduce((a, v) => a + (v - em) ** 3, 0) / n, m4 = resid.reduce((a, v) => a + (v - em) ** 4, 0) / n;
+  const skew = m3 / m2 ** 1.5, kurt = m4 / m2 ** 2, jbS = n / 6 * (skew ** 2 + (kurt - 3) ** 2 / 4);
+  const jb = { stat: jbS, p: Math.exp(-jbS / 2), skew, kurt };
+  const bpAux = olsCore(X, resid.map((v) => v * v));
+  const bp = bpAux ? { stat: n * bpAux.r2, p: fPValue(n * bpAux.r2 / k, k, 1e7) } : null;
+
+  return { n, k, df, coefs, beta, r2, adjR2: adj, sst, sse, ssr: sst - sse, F, Fp: fPValue(F, k, df), dw: dwNum / sse, resid, fitted, bg, hac, jb, bp,
     smear: resid.reduce((s, e) => s + Math.exp(e), 0) / n,
     predict: (row) => beta[0] + row.reduce((s, v, j) => s + v * beta[j + 1], 0) };
 }

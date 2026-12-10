@@ -253,14 +253,34 @@ export function renderReport(r, ctx) {
   // 잔차가 이웃한 날끼리 이어지면(BG 검정 p<0.05) 보통 p값이 작게 나온다 → Newey-West 보정 p값을 함께 보여 준다
   const AC = core.bg && core.bg.p < 0.05;
   const hacP = (j) => core.hac?.coefs[j]?.p;
-  const coefRows = core.coefs.slice(1).map((c, i) => [c.name, defs[c.name] || '', c.b.toFixed(3), c.name === '추세' ? `월 ${P(Math.exp(c.b) - 1)}` : `평일의 ${배(Math.exp(c.b))}`, `${c.lo.toFixed(3)} ~ ${c.hi.toFixed(3)}`, pv(c.p),
-    ...(AC ? [`${pv(hacP(i + 1))}${hacP(i + 1) < 0.05 ? '' : ' (유의하지 않음)'}`] : [])]);
+  const coefRows = core.coefs.slice(1).map((c) => [c.name, defs[c.name] || '', c.b.toFixed(3), c.name === '추세' ? `월 ${P(Math.exp(c.b) - 1)}` : `평일의 ${배(Math.exp(c.b))}`, `${c.lo.toFixed(3)} ~ ${c.hi.toFixed(3)}`, pv(c.p)]);
   const sig = (p) => (p < 0.05 ? '유의함' : p < 0.1 ? '10% 수준에서만 유의' : '유의하지 않음');
   const lost = AC ? core.coefs.slice(1).filter((c, i) => c.p < 0.05 && hacP(i + 1) >= 0.05).map((c) => c.name) : [];
-  const testHtml = `<p><b>유의성 검정.</b> 모델 전체: F(${core.k}, ${core.df}) = ${core.F.toFixed(2)}, p ${pv(core.Fp)} → <b>${sig(core.Fp)}</b>. 변수별: ${core.coefs.slice(1).map((c, i) => `${c.name} ${sig(AC ? hacP(i + 1) : c.p)}`).join(', ')}${AC ? '(보정 p값 기준)' : ''}.</p>
-      <p><b>잔차 점검.</b> 더빈-왓슨 ${core.dw.toFixed(2)}, Breusch-Godfrey 검정 p ${pv(core.bg?.p ?? 1)}${core.bg ? `(전날 잔차와의 관계 ${core.bg.rho.toFixed(2)})` : ''}. ${AC
-        ? `<b>이웃한 날의 오차가 이어져 있습니다</b> — 모델보다 잘 된 날 다음 날도 잘 되는 식입니다. 이러면 보통 p값이 실제보다 작게 나오므로, 표의 <b>보정 p값</b>(Newey-West, 시차 ${core.hac.lag}일)으로 판단하십시오.${lost.length ? ` 보정하면 <b>${lost.join(', ')}</b>${josa(lost.at(-1), '은', '는')} 5% 수준에서 유의하지 않습니다.` : ' 보정해도 5% 수준의 판단은 바뀌지 않습니다.'} 날씨·행사처럼 며칠씩 이어지는 요인이 모델 밖에 있다는 신호이기도 합니다.`
-        : '이웃한 날의 오차가 이어지지 않아 보통 p값을 그대로 써도 됩니다.'}</p>`;
+  // 부록: 유의성 검정과 적합도 판단
+  const okBad = (ok, mid) => (ok ? '좋음' : mid ? '보통' : '낮음');
+  const sigRows = [
+    ['모델 전체 (F검정)', `F(${core.k}, ${core.df}) = ${core.F.toFixed(2)}`, pv(core.Fp), ...(AC ? ['-'] : []), sig(core.Fp)],
+    ...core.coefs.slice(1).map((c, i) => [`${c.name} (t검정)`, `t = ${c.t.toFixed(2)}`, pv(c.p), ...(AC ? [pv(hacP(i + 1))] : []), sig(AC ? hacP(i + 1) : c.p)]),
+  ];
+  const btM = md.coreBT?.mape;
+  const fitRows = [
+    ['결정계수 R² / 수정 R²', `${core.r2.toFixed(3)} / ${core.adjR2.toFixed(3)}`, '0.5 이상 좋음 · 0.3~0.5 보통', okBad(core.adjR2 >= 0.5, core.adjR2 >= 0.3)],
+    ['학습 기간 하루 오차율(MAPE)', `${(md.coreFit * 100).toFixed(1)}%`, '15% 이하 좋음 · 25%까지 보통', okBad(md.coreFit <= 0.15, md.coreFit <= 0.25)],
+    ...(btM != null ? [['2주 검증 하루 오차율(MAPE)', `${(btM * 100).toFixed(1)}%`, '15% 이하 좋음 · 25%까지 보통', okBad(btM <= 0.15, btM <= 0.25)]] : []),
+    ['잔차 자기상관 (더빈-왓슨 · BG 검정)', `${core.dw.toFixed(2)} · p ${pv(core.bg?.p ?? 1)}`, 'BG p 0.05 이상이면 문제 없음', AC ? '있음 → 보정 p값 사용' : '없음'],
+    ...(core.jb ? [['잔차 정규성 (Jarque-Bera)', `${core.jb.stat.toFixed(2)} · p ${pv(core.jb.p)}`, 'p 0.05 이상이면 정규분포로 봄', core.jb.p >= 0.05 ? '문제 없음' : '치우침 있음']] : []),
+    ...(core.bp ? [['잔차 등분산 (Breusch-Pagan)', `${core.bp.stat.toFixed(2)} · p ${pv(core.bp.p)}`, 'p 0.05 이상이면 등분산', core.bp.p >= 0.05 ? '문제 없음' : '날마다 오차 크기가 다름']] : []),
+  ];
+  const good = core.Fp < 0.05 && core.adjR2 >= 0.5 && (btM == null || btM <= 0.15);
+  const usable = core.Fp < 0.05 && core.adjR2 >= 0.3 && (btM == null || btM <= 0.25);
+  const verdict = good ? '<b>예측에 쓸 만한 모델</b>입니다. 모델 전체가 유의하고, 하루 매출 변동의 대부분을 설명하며, 검증 기간 오차도 작습니다.'
+    : usable ? '<b>방향을 보는 데는 쓸 만한 모델</b>입니다. 유의하지만 설명하지 못하는 변동이 남아 있어 날짜별 숫자는 범위로 보십시오.'
+    : `<b>이 매장에는 맞지 않는 모델</b>입니다. ${core.Fp >= 0.05 ? '모델 전체가 유의하지 않고' : '유의하더라도'} 설명력이 ${Math.round(core.adjR2 * 100)}%(수정 R²)에 그칩니다. 날짜별 예측은 평소 수준을 보여 주는 정도로만 보시고,${md.factors ? ' 2부의 \'다른 요인 찾기\'와' : ''} 아래 세부 모델 비교를 함께 보십시오.`;
+  const testHtml = `<h3>유의성 검정과 적합도 판단</h3>
+      <p>2부의 핵심 모델(${md.coreNames.join('·')})을 검정했습니다. 판정은 5% 유의수준 기준입니다.</p>
+      ${table(['검정', '통계량', 'p값', ...(AC ? ['보정 p값'] : []), '판정'], sigRows)}
+      ${table(['적합도 지표', '값', '기준', '판정'], fitRows)}
+      <p>${AC ? `이웃한 날의 오차가 이어져 있어(BG 검정 p ${pv(core.bg.p)}, 전날 잔차와의 관계 ${core.bg.rho.toFixed(2)}) 보통 p값이 실제보다 작게 나옵니다. 변수 판정은 <b>보정 p값</b>(Newey-West, 시차 ${core.hac.lag}일)으로 했습니다.${lost.length ? ` 보정하면 <b>${lost.join(', ')}</b>${josa(lost.at(-1), '은', '는')} 5% 수준에서 유의하지 않습니다.` : ' 보정해도 5% 수준의 판단은 바뀌지 않습니다.'} 날씨·행사처럼 며칠씩 이어지는 요인이 모델 밖에 있다는 신호이기도 합니다. ` : ''}<b>종합:</b> ${verdict}</p>`;
   const bt = md.coreBT, dbt = md.detBT;
   const btText = bt ? `<b>검증.</b> ${dlabel(bt.trainTo)}까지만으로 모델을 만들고 ${dlabel(bt.from)}~${dlabel(bt.to)} 2주를 맞혀 봤습니다. 일별 평균 오차율(MAPE)은 ${(bt.mape * 100).toFixed(1)}%, 2주 합계는 실제보다 ${Math.abs(bt.sumErr * 100).toFixed(1)}% ${bt.sumErr > 0 ? '높게' : '낮게'} 예측했습니다.${bt.sumErr > 0.03 ? ' 최근 하락이 모델의 추세보다 가팔랐다는 뜻이므로, <b>기준 시나리오는 낙관적일 수 있습니다</b>.' : bt.sumErr < -0.03 ? ' 최근 흐름이 모델보다 좋았다는 뜻이므로, 기준 시나리오는 보수적일 수 있습니다.' : ''}` : '';
   const fHol = r.forecast.months.flatMap((f) => f.holidays);
@@ -461,8 +481,8 @@ export function renderReport(r, ctx) {
     <details class="stat"><summary>통계 자세히 보기 — 회귀식·계수·신뢰구간</summary>
       <p>일별 실매출 ${core.n}일치에 회귀분석을 적용했습니다. 매출은 배수로 움직이므로 로그를 취해 추정했고, 변수 ${md.coreNames.length}개(${md.coreNames.join('·')})로 R² ${core.r2.toFixed(3)}(수정 R² ${core.adjR2.toFixed(3)})입니다.</p>
       <p class="eq">${eq}</p>
-      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값', ...(AC ? ['보정 p값'] : [])], coefRows)}
-      ${testHtml}
+      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], coefRows)}
+      <p class="note">유의성 검정과 적합도 판단은 맨 아래 <a href="#s6">부록</a>에 있습니다.</p>
       <p>${btText}</p>
       <p>로그 모델을 원 단위로 되돌릴 때 평균 보정(×${fm[0].adj.toFixed(4)})을 적용했습니다.</p>
     </details>
@@ -506,6 +526,7 @@ export function renderReport(r, ctx) {
   <section id="s6">
     <details>
       <summary><h2>부록 — 모델 자세히 보기</h2></summary>
+      ${testHtml}
       <h3>변수 기여도</h3>
       ${table(['변수', '혼자 넣었을 때 R²', '뺐을 때 줄어드는 R²'], contribRows)}
       <h3>변수끼리의 상관</h3>
@@ -514,7 +535,7 @@ export function renderReport(r, ctx) {
       <h3>결정계수(R²) 읽기</h3>
       <p>R² = 1 − SSE/SST = 1 − ${core.sse.toFixed(2)}/${core.sst.toFixed(2)} = ${core.r2.toFixed(3)}. 원 단위로 되돌려 계산하면 ${md.r2Won.toFixed(3)} — 하루 매출 변동의 ${Math.round(md.r2Won * 100)}%를 설명합니다.
       R²는 학습한 자료에 대한 적합도이지 예측 정확도가 아닙니다. 같은 모델의 하루 평균 오차율(MAPE)은 ${(md.coreFit * 100).toFixed(1)}%입니다.
-      F = ${core.F.toFixed(1)} (p ${pv(core.Fp)}), 더빈-왓슨 ${core.dw.toFixed(2)}(2에 가까울수록 좋음${AC ? ' — 이웃한 날의 오차가 이어져 있어 2부 표의 보정 p값으로 판단' : ''}).</p>
+      F = ${core.F.toFixed(1)} (p ${pv(core.Fp)}), 더빈-왓슨 ${core.dw.toFixed(2)}(2에 가까울수록 좋음${AC ? ' — 이웃한 날의 오차가 이어져 있어 위 표의 보정 p값으로 판단' : ''}).</p>
       <h3>모델 비교</h3>
       ${table(['모델', '변수 수', 'R²', '수정 R²', '2주 검증 MAPE', `${range} 기준 예측`], compRows)}
     </details>
