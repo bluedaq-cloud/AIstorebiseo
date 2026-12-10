@@ -80,7 +80,7 @@ function productsMonthly(tables, M, ahead) {
   const byM = {};
   for (const m of per) {
     const o = {};
-    for (const p of tables.products.filter((x) => x.period === m)) {
+    for (const p of tables.products.filter((x) => x.period === m && x.amount >= 0)) {   // 음수 줄(묶음 할인)은 뺀다
       const v = (o[p.product] ||= { qty: 0, amount: 0, category: p.category });
       v.qty += p.qty; v.amount += p.amount;
     }

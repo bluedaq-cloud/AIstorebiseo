@@ -199,7 +199,9 @@ function parseDaily(rows, file, out, checks) {
     if (isTotalRow(r)) continue;
     const d = parseDate(r[c.date]);
     if (!d) continue;
-    out.daily.push({ date: d, sales: num(r[c.sales]), orders: c.orders !== undefined ? num(r[c.orders]) : 0 });
+    const row = { date: d, sales: num(r[c.sales]), orders: c.orders !== undefined ? num(r[c.orders]) : 0 };
+    if (c.discount !== undefined) row.discount = num(r[c.discount]);   // 할인 열이 있는 POS만
+    out.daily.push(row);
     months.add(d.slice(0, 7));
     n++;
   }

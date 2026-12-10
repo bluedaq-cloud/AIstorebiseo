@@ -28,9 +28,9 @@ export function analyze(tables, settings = {}) {
 
   // ── 1부: 월별 표 ─────────────────────────────────────────
   const months = Object.entries(groupBy(days, 'month')).sort(([a], [b]) => a.localeCompare(b)).map(([m, ds]) => {
-    const sales = sum(ds, (d) => d.sales), orders = sum(ds, (d) => d.orders);
+    const sales = sum(ds, (d) => d.sales), orders = sum(ds, (d) => d.orders), discount = sum(ds, (d) => d.discount || 0);
     const wk = ds.filter((d) => !d.rest), rs = ds.filter((d) => d.rest);
-    return { month: m, days: ds.length, sales, orders, ticket: orders ? sales / orders : null, dailyAvg: sales / ds.length,
+    return { month: m, days: ds.length, sales, orders, discount, discRate: discount ? discount / (sales + discount) : 0, ticket: orders ? sales / orders : null, dailyAvg: sales / ds.length,
       weekendShare: sum(ds.filter((d) => d.weekend), (d) => d.sales) / sales,
       weekdayAvg: avg(wk, (d) => d.sales), restAvg: avg(rs, (d) => d.sales), full: ds.length >= daysInMonth(m) - 1 };
   });
@@ -109,7 +109,9 @@ export function analyze(tables, settings = {}) {
   const pPeriods = single.length ? single : allP.filter((p) => /^\d{4}-\d{2}~\d{4}-\d{2}$/.test(p)).sort().slice(-1);
   if (pPeriods.length) {
     const pf = pPeriods[0], pl = pPeriods[pPeriods.length - 1];
-    const P = tables.products.filter((p) => pPeriods.includes(p.period));
+    // '-1000원' 같은 음수 줄은 상품이 아니라 묶음 할인 — 순위·합계에서 빼고 따로 센다
+    const P = tables.products.filter((p) => pPeriods.includes(p.period) && p.amount >= 0);
+    const discLines = tables.products.filter((p) => pPeriods.includes(p.period) && p.amount < 0);
     const zones = [...new Set(P.map((p) => p.zone))];
     const zoneRows = zones.map((z) => {
       const by = pPeriods.map((m) => sum(P.filter((p) => p.zone === z && p.period === m), (p) => p.amount));
@@ -135,8 +137,23 @@ export function analyze(tables, settings = {}) {
     const held = [...top30].filter((i) => i.qtyChange >= -0.1).sort((a, b) => b.qtyChange - a.qtyChange).slice(0, 4);
     const dropped = [...top30].sort((a, b) => a.qtyChange - b.qtyChange).slice(0, 4);
     const unsold = Object.entries(L).filter(([, v]) => v.qty === 0).length;
-    products = { from: pf, to: pl, periods: pPeriods, zones: zoneRows, categories: catRows, top10, held, dropped, unsold,
+    // 새로 자리 잡은 상품: 첫 기간 비중 2% 미만(또는 없음) → 마지막 기간 3% 이상, 수량 3배 이상
+    const firstTot = sum(Object.values(F), (v) => v.amount) || 1;
+    const newItems = pf === pl ? [] : items.filter((i) => (F[i.name]?.amount || 0) / firstTot < 0.02 && i.share >= 0.03 && i.qty >= 3 * (F[i.name]?.qty || 0))
+      .map((i) => ({ name: i.name, qty: i.qty, amount: i.amount, share: i.share, fromQty: F[i.name]?.qty || 0,
+        since: pPeriods.find((m) => (byM[m][i.name]?.amount || 0) > 0), byAmount: pPeriods.map((m) => byM[m][i.name]?.amount || 0) }));
+    const discL = discLines.filter((p) => p.period === pl);
+    products = { from: pf, to: pl, periods: pPeriods, zones: zoneRows, categories: catRows, top10, held, dropped, unsold, newItems,
+      discLines: discL.length ? { n: sum(discL, (p) => p.qty), amount: sum(discL, (p) => p.amount), names: [...new Set(discL.map((p) => p.product))] } : null,
       top10Share: sum(top10, (i) => i.amount) / lastTotal, byM, lastTotal };
+  }
+
+  // ── 긴 흐름: 일별보다 앞선 달이 있으면 (월 합계 파일, 없으면 상품 파일 합계·할인 전) ──
+  let longFlow = null;
+  const mon = (tables.monthly || []).filter((m) => m.sales > 0);
+  if (mon.length >= 3 && mon.length > months.length) longFlow = { src: 'monthly', rows: mon.map((m) => ({ month: m.month, sales: m.sales, discount: m.discount || 0 })) };
+  else if (products && products.periods.length >= 3 && products.periods[0] < months[0].month) {
+    longFlow = { src: 'products', rows: products.periods.map((m) => ({ month: m, sales: sum(Object.values(products.byM[m]), (v) => v.amount) })) };
   }
 
   // ── 채널 ─────────────────────────────────────────────────
@@ -334,7 +351,7 @@ export function analyze(tables, settings = {}) {
     meta: { first, last, nDays: days.length, months: months.map((m) => m.month), zones: products?.zones.map((z) => z.zone) || [],
       hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
     months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
-    hourly, products, channels, unusual, retail, night,
+    hourly, products, channels, unusual, retail, night, longFlow, hasDiscount: daily.some((d) => 'discount' in d),
     model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac },
     forecast: { months: coreF, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,
       peaks, vacStarts, lowMonth, highMonth, daily4 },
