@@ -28,7 +28,9 @@ export const SYN = {
   channel: ['주문채널', '채널'],
   sub: ['세부채널'],
   delivery: ['전달방식'],
-  discount: ['총할인', '할인합계', '할인 합계'],
+  discount: ['총할인', '할인합계', '할인 합계', '할인금액'],
+  month: ['영업월', '매출월', '년월', '월'],
+  gross: ['매출금액', '총매출', '총매출액'],
 };
 
 // 'YYYY-MM~YYYY-MM' → 그 사이 달 목록
@@ -93,15 +95,18 @@ const isTotalRow = (r) => /합계|총계|소계|total/i.test(norm(r[0])) || /합
 // 이름에 조회 기간(20221001-1130, 20221001~20221130)이 있으면 range로 돌려준다 — 이때 8자리 날짜는 내려받은 날이 아니다.
 export function nameHints(name) {
   const m = /(\d{1,2})월/.exec(name);
+  // '22년10월', '2022년 10월' — 파일 이름에 연도가 있으면 그대로 쓴다
+  const ym = /(?:^|[^\d])(\d{2}|20\d{2})년\s*(\d{1,2})월/.exec(name);
+  const year = ym ? (ym[1].length === 2 ? 2000 + +ym[1] : +ym[1]) : null;
   const r = /(20\d{2})(\d{2})(\d{2})\s*[-~_]\s*(?:(20\d{2}))?(\d{2})(\d{2})(?!\d)/.exec(name);
   if (r) {
     const from = `${r[1]}-${r[2]}-${r[3]}`;
     const ty = r[4] ? +r[4] : (+(r[5] + r[6]) < +(r[2] + r[3]) ? +r[1] + 1 : +r[1]);
     const to = `${ty}-${r[5]}-${r[6]}`;
-    if (parseDate(from) && +r[5] >= 1 && +r[5] <= 12) return { month: m ? +m[1] : null, dlYear: +r[1], dlMonth: null, range: { from, to } };
+    if (parseDate(from) && +r[5] >= 1 && +r[5] <= 12) return { month: m ? +m[1] : null, year, dlYear: +r[1], dlMonth: null, range: { from, to } };
   }
   const d = /(20\d{2})(\d{2})(\d{2})/.exec(name);
-  return { month: m ? +m[1] : null, dlYear: d ? +d[1] : null, dlMonth: d ? +d[2] : null, range: null };
+  return { month: ym ? +ym[2] : m ? +m[1] : null, year, dlYear: d ? +d[1] : null, dlMonth: d ? +d[2] : null, range: null };
 }
 
 // 조회 기간 → 기간 이름: 한 달 안이면 'YYYY-MM', 여러 달이면 'YYYY-MM~YYYY-MM'
@@ -127,7 +132,9 @@ export function detectKind(name, rows) {
   const flat = top.flat();
   if (/시간별상품/.test(n) || flat.includes('00시')) return 'hourlyProducts';
   if (/주문채널/.test(n) || flat.includes('주문채널')) return 'channels';
-  if (/상품판매량|상품별/.test(n) || (flat.includes('상품명') && flat.includes('판매수량'))) return 'products';
+  // 월별 합계(영업월·실매출) — 일별 자료 없이 달 합계만 주는 POS
+  if (flat.includes('영업월') || flat.includes('매출월') || (/월별현황|월별매출/.test(n) && !flat.includes('상품명'))) return 'monthly';
+  if (/상품판매량|상품별|상품명별/.test(n) || (flat.includes('상품명') && flat.includes('판매수량'))) return 'products';
   if (/시간별매출|시간대별/.test(n) || flat.includes('영업시간')) return 'hourlySummary';
   if (flat.includes('시간대') && rows.slice(1, 6).some((r) => /^\s*\d{1,2}\s*(시|~|-|:)/.test(String(r[0] ?? '')))) return 'hourlySummary';
   if (/요일별/.test(n)) return 'weekdaySummary';
@@ -140,6 +147,35 @@ export function detectKind(name, rows) {
     if (/~/.test(String(first))) return 'weekdaySummary';
   }
   return 'unknown';
+}
+
+// 월별 합계: 영업월 · 실매출 · 거래건수 · (매출금액 · 할인금액)
+function monthOf(v) {
+  const s = String(v ?? '').trim();
+  let m = /^(\d{4})\s*[-./년]\s*(\d{1,2})/.exec(s);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return `${m[1]}-${String(m[2]).padStart(2, '0')}`;
+  m = /^(\d{4})(\d{2})$/.exec(s);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return `${m[1]}-${m[2]}`;
+  return null;
+}
+function parseMonthly(rows, file, out, checks) {
+  const h = findHeader(rows, [SYN.month, SYN.sales]);
+  if (h < 0) throw new Error('월별 자료에서 영업월·실매출 열을 찾지 못했습니다 (확인 필요)');
+  const c = colMap(rows[h]);
+  const periods = [];
+  let n = 0;
+  for (const r of rows.slice(h + 1)) {
+    if (isTotalRow(r)) continue;
+    const month = monthOf(r[c.month]);
+    if (!month) continue;
+    const sales = num(r[c.sales]);
+    out.monthly.push({ month, sales, orders: c.orders !== undefined ? num(r[c.orders]) : 0,
+      gross: c.gross !== undefined && c.gross !== c.sales ? num(r[c.gross]) : sales, discount: c.discount !== undefined ? num(r[c.discount]) : 0 });
+    periods.push(month); n++;
+  }
+  checkTotal(rows, h, c.sales, '실매출', file, checks);
+  if (!n) throw new Error('월별 자료에 읽을 줄이 없습니다 (확인 필요)');
+  return { rowsRead: n, periods };
 }
 
 // 합계 줄 대조
@@ -281,7 +317,7 @@ function parseChannels(rows, file, out, checks) {
 // 돌려주는 것: { tables, checks, fileInfo, undated:[파일 이름], months:[이번에 올린 달] }
 // 시간별 상품 원자료(행이 매우 많음)는 시간대 합계로만 남긴다 — 분석에 쓰는 것은 합계뿐이다.
 export async function loadFiles(files, opts = {}) {
-  const out = { daily: [], products: [], hourly: [], hourlyProducts: [], channels: [],
+  const out = { daily: [], monthly: [], products: [], hourly: [], hourlyProducts: [], channels: [],
     summaries: [], _pending: [], _hourlySummary: [], _channels: [] };
   const checks = [];
   const fileInfo = [];
@@ -300,6 +336,7 @@ export async function loadFiles(files, opts = {}) {
       if (kind === 'daily') info = parseDaily(rows, f.name, out, checks);
       else if (kind === 'hourlySummary' || kind === 'weekdaySummary') info = parseSummary(rows, f.name, kind, out, checks, hint);
       else if (kind === 'products') info = parseProducts(rows, f.name, hint, out, checks);
+      else if (kind === 'monthly') info = parseMonthly(rows, f.name, out, checks);
       else if (kind === 'hourlyProducts') info = parseHourlyProducts(rows, f.name, hint, out, checks);
       else if (kind === 'channels') {
         const before = out._channels.length;
@@ -325,6 +362,7 @@ export async function loadFiles(files, opts = {}) {
     if (hint.range) return rangePeriod(hint.range);   // 이름에 조회 기간이 있으면 그것이 기간 (여러 달이면 'YYYY-MM~YYYY-MM')
     if (!hint.month) return opts.month || (months.length === 1 ? months[0] : null);
     const mm = String(hint.month).padStart(2, '0');
+    if (hint.year) return `${hint.year}-${mm}`;
     const known = months.filter((m) => m.endsWith('-' + mm)).sort();
     if (known.length) return known[known.length - 1];
     if (hint.dlYear) return `${hint.dlMonth && hint.month > hint.dlMonth ? hint.dlYear - 1 : hint.dlYear}-${mm}`;
@@ -381,7 +419,9 @@ export async function loadFiles(files, opts = {}) {
     const fi = fileInfo.find((f) => f.name === c.file);
     c.kind = fi?.kind; c.periods = fi?.periods || [];
   }
-  const allMonths = [...new Set([...months, ...out.products.flatMap((p) => expandPeriod(p.period)), ...out.channels.map((c) => c.period)].filter((m) => /^\d{4}-\d{2}$/.test(m || '')))].sort();
+  const mByMonth = new Map(out.monthly.map((x) => [x.month, x]));
+  out.monthly = [...mByMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
+  const allMonths = [...new Set([...months, ...out.monthly.map((x) => x.month), ...out.products.flatMap((p) => expandPeriod(p.period)), ...out.channels.map((c) => c.period)].filter((m) => /^\d{4}-\d{2}$/.test(m || '')))].sort();
   delete out._pending; delete out._hourlySummary; delete out._channels;
   delete out.hourlyProducts; delete out.summaries;
   return { tables: out, checks, fileInfo, undated, months: allMonths };

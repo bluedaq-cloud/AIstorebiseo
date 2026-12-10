@@ -7,7 +7,8 @@ import { analyze } from './analysis.js';
 import { renderReport } from './report.js';
 import { DEFAULT_VACATIONS } from './calendar.js';
 import { demoTables, DEMO_STORES } from './demo.js';
-import { buildHandoff, makeDraft, ACTION_OPTIONS, CHANNELS } from './marketing.js';
+import { buildHandoff, buildHandoffMonthly, makeDraft, ACTION_OPTIONS, CHANNELS } from './marketing.js';
+import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js';
 import { mergeData, slimData, monthCoverage } from './store.js';
 
 // 테스트 계정 공통 비밀번호의 SHA-256 값 (원문은 저장소에 두지 않는다)
@@ -21,7 +22,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const users = () => JSON.parse(localStorage.getItem(K.users) || '[]');
 const saveUsers = (u) => localStorage.setItem(K.users, JSON.stringify(u));
 const current = () => users().find((u) => u.id === sessionStorage.getItem(K.session)) || null;
-const KIND = { daily: '일자별 매출', weekdaySummary: '요일별 매출', hourlySummary: '시간별 매출', products: '상품 판매량', hourlyProducts: '시간별 상품매출', channels: '주문채널', unknown: '알 수 없음', error: '열기 실패' };
+const KIND = { daily: '일자별 매출', weekdaySummary: '요일별 매출', hourlySummary: '시간별 매출', monthly: '월별 매출', products: '상품 판매량', hourlyProducts: '시간별 상품매출', channels: '주문채널', unknown: '알 수 없음', error: '열기 실패' };
 
 async function sha256(s) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
@@ -111,22 +112,22 @@ function openHome() {
 }
 
 const ML = (m) => `${m.slice(2, 4)}년 ${+m.slice(5)}월`;
-const KSHORT = { daily: '일별', products: '상품', hourly: '시간대', channels: '채널' };
+const KSHORT = { daily: '일별', monthly: '월합계', products: '상품', hourly: '시간대', channels: '채널' };
 
 function renderFiles() {
   const { tables, checks, fileInfo } = session;
   const box = $('#files');
   const ask = pendingBatch ? monthAskHtml() : '';
-  if (!tables || !tables.daily.length && !tables.products.length) {
+  if (!tables || !tables.daily.length && !tables.products.length && !(tables.monthly || []).length) {
     box.innerHTML = ask + (pendingBatch ? '' : '<p class="muted">아직 올린 자료가 없습니다.</p>');
     $('#request').disabled = true; wireMonthAsk(); return;
   }
   const cov = monthCoverage(session);
   const bad = checks.filter((c) => !c.ok);
   box.innerHTML = `${ask}
-    <div class="months">${cov.map((c) => `<div class="mon"><b>${ML(c.month)}</b>${c.days ? `<small>${c.days}일</small>` : ''}<span>${['daily', 'products', 'hourly', 'channels'].map((k) => `<i class="${c.kinds.has(k) ? 'on' : ''}">${KSHORT[k]}</i>`).join('')}</span></div>`).join('')}</div>
+    <div class="months">${cov.map((c) => `<div class="mon"><b>${ML(c.month)}</b>${c.days ? `<small>${c.days}일</small>` : ''}<span>${[c.kinds.has('monthly') && !c.kinds.has('daily') ? 'monthly' : 'daily', 'products', 'hourly', 'channels'].map((k) => `<i class="${c.kinds.has(k) ? 'on' : ''}">${KSHORT[k]}</i>`).join('')}</span></div>`).join('')}</div>
     <div class="filestat">
-      <div><b>${tables.daily.length}</b>일치 일별 매출</div>
+      ${tables.daily.length || !(tables.monthly || []).length ? `<div><b>${tables.daily.length}</b>일치 일별 매출</div>` : `<div><b>${tables.monthly.length}</b>개월 월 합계</div>`}
       <div><b>${new Set(tables.products.map((p) => p.product)).size}</b>개 상품</div>
       <div><b>${fileInfo.length}</b>개 파일</div>
       <div class="${bad.length ? 'warn' : 'ok'}">${checks.length ? `검산 <b>${checks.length - bad.length}/${checks.length}</b> 일치` : '검산 항목 없음'}</div>
@@ -135,8 +136,11 @@ function renderFiles() {
       <ul class="filelist">${fileInfo.map((f) => `<li><span class="tag ${f.note ? 'warn' : ''}">${KIND[f.kind] || f.kind}</span> ${f.periods?.length ? `<small>${f.periods.map(ML).join('·')}</small> ` : ''}${esc(f.name)}${f.note ? ` — <em>${esc(f.note)}</em>` : ''}</li>`).join('')}</ul>
       ${bad.length ? `<p class="warn">확인 필요: ${bad.map((c) => esc(c.msg)).join(' / ')}</p>` : ''}
     </details>`;
-  $('#request').disabled = tables.daily.length < 28;
-  if (tables.daily.length < 28) box.insertAdjacentHTML('beforeend', '<p class="warn">일별 매출이 28일 이상 있어야 리포트를 만들 수 있습니다. 지난 달 자료도 올려 주세요.</p>');
+  // 일별 4주 이상 → 일 단위 리포트, 아니면 월 합계 3개월 이상 → 월 단위 리포트
+  const monthlyOk = tables.daily.length < 28 && canMonthly(tables);
+  $('#request').disabled = tables.daily.length < 28 && !monthlyOk;
+  if (monthlyOk) box.insertAdjacentHTML('beforeend', '<p class="muted small">일별 매출 없이 월 합계로 <b>월 단위 리포트</b>를 만듭니다. 일자별 매출 파일을 함께 올리면 요일·휴일 효과와 날짜별 예측이 더해집니다.</p>');
+  else if (tables.daily.length < 28) box.insertAdjacentHTML('beforeend', '<p class="warn">일별 매출이 28일 이상(또는 월별 합계가 3개월 이상) 있어야 리포트를 만들 수 있습니다. 지난 달 자료도 올려 주세요.</p>');
   wireMonthAsk();
 }
 
@@ -179,7 +183,17 @@ function commitBatch(res) {
   renderSvc2();
   // 달마다 무엇이 새로 들어왔고 무엇이 바뀌었는지 한 줄로 — 같은 내용은 '26년 2월·3월·4월'처럼 묶는다
   const kl = (ks) => [...ks].map((k) => KSHORT[k]).join('·');
-  const MLs = (ms) => ms.map((m, i) => (i && ms[i - 1].slice(0, 4) === m.slice(0, 4) ? `${+m.slice(5)}월` : ML(m))).join('·');
+  // 이어진 달이 3개 이상이면 '22년 1월~12월'처럼 줄인다
+  const nextM = (m) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`; };
+  const MLs = (ms) => {
+    const runs = [];
+    for (const m of ms) { const r = runs.at(-1); if (r && nextM(r.at(-1)) === m) r.push(m); else runs.push([m]); }
+    let prevY = null;
+    return runs.map((r) => {
+      const lab = (m) => { const s = m.slice(0, 4) === prevY ? `${+m.slice(5)}월` : ML(m); prevY = m.slice(0, 4); return s; };
+      return r.length >= 3 ? `${lab(r[0])}~${lab(r.at(-1))}` : r.map(lab).join('·');
+    }).join('·');
+  };
   const groups = new Map();   // 문구 → [달]
   const put = (key, m) => (groups.get(key) || groups.set(key, []).get(key)).push(m);
   for (const { month, kinds } of incoming) {
@@ -255,9 +269,10 @@ $('#settings-form').addEventListener('submit', (e) => {
 
 // ── 리포트 요청 ──────────────────────────────────────
 function openReport(tables, store, checks, fileInfo, settings, { demo = false } = {}) {
-  const res = analyze(tables, settings);
+  const monthly = (tables.daily || []).length < 28 && canMonthly(tables);
+  const res = monthly ? analyzeMonthly(tables, settings) : analyze(tables, settings);
   if (res.error) { toast(res.error, true); return null; }
-  $('#report-slot').innerHTML = renderReport(res, { store, checks, fileInfo, demo });
+  $('#report-slot').innerHTML = monthly ? renderMonthly(res, { store, checks, fileInfo, demo }) : renderReport(res, { store, checks, fileInfo, demo });
   $('#to-mkt').hidden = demo || !current();
   show('report');
   return res;
@@ -273,7 +288,8 @@ $('#request').addEventListener('click', () => {
       if (res) {
         // 서비스 1 완료 → 홍보 기회를 서비스 2로 넘긴다
         const first = !loadJSON(K.handoff(u.id));
-        localStorage.setItem(K.handoff(u.id), JSON.stringify(buildHandoff(res, typeOf(u))));
+        const h = res.mode === 'monthly' ? buildHandoffMonthly(res, typeOf(u)) : buildHandoff(res, typeOf(u));
+        if (h.ops.length) localStorage.setItem(K.handoff(u.id), JSON.stringify(h));
         toast(first ? '서비스 2 · AI 마케팅·홍보가 열렸습니다. 리포트 위의 버튼으로 이동하세요.' : '홍보 기회를 새 리포트 기준으로 바꿨습니다.');
       }
     }

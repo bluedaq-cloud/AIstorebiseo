@@ -447,3 +447,6 @@ export function renderReport(r, ctx) {
   <footer class="rp-foot">숫자는 모두 올린 자료에서 코드가 계산했습니다(브라우저 안에서 처리, 서버로 보내지 않음). 문장은 클과장이 그 숫자로만 썼습니다. 게시·발주·결제 등 결정은 점주가 합니다.</footer>
 </article>`;
 }
+
+// 월 단위 리포트(monthly.js)가 같은 표·그래프·숫자 표기를 쓴다
+export { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars, changeBars };

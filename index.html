@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>AI 매장비서 클과장 — 무료 시범</title>
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/style.css?v=20261210">
 </head>
 <body>
 <header class="top">
@@ -20,9 +20,11 @@
       <h1>매출 엑셀을 올리면,<br><span>클과장이 앞날을 예측하고 홍보글</span>까지 써 드립니다.</h1>
       <p>POS에서 내려받은 월별 매출 엑셀을 올리고 <b>리포트 요청</b>을 누르세요. 요일·휴일·방학 효과를 계산해 매출 흐름, 예측, 실행 제안을 한 장으로 정리합니다. <b>외식 매장</b>은 바쁜 날·시간과 메뉴 변화를, <b>소매 매장</b>은 상품별 보충 기준·진열 정리·평소와 다른 날을 중심으로 봅니다.</p>
       <div class="demo-type" role="radiogroup" aria-label="미리 볼 매장">
-        <span>미리 볼 매장</span>
-        <label><input type="radio" name="demo-type" value="food" checked> 외식 매장 (가상 카페)</label>
-        <label><input type="radio" name="demo-type" value="retail"> 소매 매장 (가상 무인 반찬가게)</label>
+        <span class="choices-label">미리 볼 매장을 고르세요</span>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="demo-type" value="food" checked><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>가상 카페 예시</small></span></label>
+          <label class="choice"><input type="radio" name="demo-type" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>가상 무인 반찬가게 예시</small></span></label>
+        </div>
       </div>
       <div class="flow">
         <div class="flow-card">
@@ -65,8 +67,10 @@
       <form id="signup-form" class="card">
         <h2>시범 가입 <small>매장 구분만 고르면 됩니다</small></h2>
         <fieldset class="seg"><legend>매장 구분</legend>
-          <label><input type="radio" name="storeType" value="food" checked> 외식 매장 <small>카페·음식점·베이커리</small></label>
-          <label><input type="radio" name="storeType" value="retail"> 소매 매장 <small>편의점·무인매장·반찬가게</small></label>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="storeType" value="food" checked><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>카페·음식점·베이커리</small></span></label>
+            <label class="choice"><input type="radio" name="storeType" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>편의점·무인매장·반찬가게</small></span></label>
+          </div>
         </fieldset>
         <label>매장명 <small>(선택)</small> <input name="name" placeholder="예: 클과장 카페"></label>
         <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
@@ -89,8 +93,10 @@
     <div class="card step">
       <h2><span class="num">1</span> 매출 자료 올리기</h2>
       <fieldset class="seg" id="type-seg"><legend>매장 구분 <small>리포트의 할 일·보충 기준이 달라집니다</small></legend>
-        <label><input type="radio" name="homeType" value="food"> 외식 매장 <small>바쁜 날·시간, 메뉴, 인력·발주</small></label>
-        <label><input type="radio" name="homeType" value="retail"> 소매 매장 <small>상품 보충 기준, 진열 정리, 평소와 다른 날</small></label>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="homeType" value="food"><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>바쁜 날·시간, 메뉴, 인력·발주</small></span></label>
+          <label class="choice"><input type="radio" name="homeType" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>상품 보충 기준, 진열 정리, 평소와 다른 날</small></span></label>
+        </div>
       </fieldset>
       <p>POS 관리자 화면에서 내려받은 엑셀(.xlsx)을 <b>파일 이름 그대로</b> 올리세요. <b>한 달씩 올려도 쌓입니다</b> — 새 달은 더해지고, 같은 달을 다시 올리면 새 파일로 바뀝니다. 처음에는 지난 2~3개월치를 올려 주세요.</p>
       <details class="guide"><summary>POS에서 어떤 파일을 받나요?</summary>

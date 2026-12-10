@@ -111,6 +111,38 @@ export function buildHandoff(r, storeType = 'food') {
   return { createdAt: new Date().toISOString(), months: fm, peakHour: r.hourly?.peak?.hour ?? null, storeType, ops };
 }
 
+// 월 단위 리포트(monthly.js)에서 넘기는 홍보 기회 — 인기 상품 · 새로 자리 잡은 상품 · 명절 · 줄어든 상품
+export function buildHandoffMonthly(r, storeType = 'food') {
+  const retail = storeType === 'retail';
+  const A = r.ahead, PR = r.products;
+  const [from, to] = monthRange(A[0].month);
+  const ops = [];
+  const short = (s) => s.replace(/\s*[(（].*[)）]\s*$/, '').trim() || s;
+  const top = PR?.restock?.[0];
+  if (top) ops.push({ key: 'popular', type: 'popular', title: `인기 상품 알리기: ${top.name}`, tag: '잘 팔리는 상품',
+    why: [`${mk(PR.pl)} 판매량 1위: ${top.name} (${top.qty.toLocaleString()}개)`, `상위 ${PR.abc.A.n}개 상품이 매출의 ${Math.round(PR.abc.A.share * 100)}%`],
+    days: '', hours: '', from, to, what: short(top.name), hint: PR.restock.slice(0, 3).map((i) => i.name).join(', ') });
+  const nw = PR?.newItems?.[0];
+  if (nw && nw.name !== top?.name) ops.push({ key: 'popular2', type: 'popular', title: `새로 자리 잡은 상품 알리기: ${nw.name}`, tag: '새 상품',
+    why: [`${mk(PR.pl)} 매출의 ${Math.round(nw.share * 100)}%`], days: '', hours: '', from, to, what: short(nw.name), hint: nw.name });
+  // 다음 3개월 안의 명절·공휴일
+  const hols = A.flatMap((a) => a.hol).filter((h) => !/노동절|선거/.test(h.name));
+  const pick = hols.find((h) => h.special) || hols[0];
+  if (pick) {
+    const nm = (x) => x.replace(/^대체공휴일\((.+)\)$/, '$1 대체');
+    ops.push({ key: 'peak', type: 'peak', title: '다가오는 휴일 맞이', tag: '다가오는 휴일',
+      holidays: hols.map((h) => ({ date: h.date, name: nm(h.name) })),
+      why: [`예측 기간의 공휴일: ${[...new Set(hols.map((h) => nm(h.name)))].join(', ')}`, ...r.holMonths.slice(0, 1).map((h) => `지난 ${mk(h.month)}(${h.name}) 하루 평균은 평소 달의 ${h.ratio.toFixed(2)}배`)],
+      holiday: { date: pick.date, name: nm(pick.name) }, days: '', hours: '', from: addDays(pick.date, -7), to: pick.date, what: '',
+      hint: retail ? '예: 명절 반찬 세트, 간편식 묶음' : '예: 가족 세트, 명절 선물' });
+  }
+  const d1 = PR?.dropped?.[0];
+  if (d1) ops.push({ key: 'revive', type: 'revive', title: `다시 알리기: ${d1.name}`, tag: '줄어든 상품',
+    why: [`${d1.name} 판매량 ${mk(PR.pf)} ${d1.from}개 → ${mk(PR.pl)} ${d1.to}개`, '가격·구성·노출을 바꾸면서 다시 알릴 후보'],
+    days: '', hours: '', from, to, what: short(d1.name), hint: d1.name });
+  return { createdAt: new Date().toISOString(), months: A.map((a) => a.month), peakHour: null, storeType, mode: 'monthly', ops };
+}
+
 // ── 2) 게시글 초안 ──────────────────────────────────
 const ACTIONS = {
   visit: { label: '매장 방문', f: '매장에 들러 편하게 주문해 주세요.', p: '매장에 방문하셔서 주문해 주십시오.', short: '매장 방문' },
