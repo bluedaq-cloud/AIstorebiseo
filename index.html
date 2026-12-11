@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>AI 매장비서 클과장 — 무료 시범</title>
-<link rel="stylesheet" href="assets/style.css?v=20261210d">
+<link rel="stylesheet" href="assets/style.css?v=20261211b">
 </head>
 <body>
 <header class="top">
@@ -44,13 +44,15 @@
           <button id="demo-mkt" class="secondary">가상 매장으로 마케팅·홍보 미리 보기</button>
         </div>
       </div>
-      <p class="safe">🔒 올린 자료와 가입 정보는 <b>이 브라우저 안에만</b> 저장·처리됩니다. 다온시스템을 포함해 어디에도 보내지 않습니다.</p>
+      <p class="safe srv-off">🔒 올린 자료와 가입 정보는 <b>이 브라우저 안에만</b> 저장·처리됩니다. 다온시스템을 포함해 어디에도 보내지 않습니다.</p>
+      <p class="safe srv-on">🔒 엑셀 원본·매장명·연락처·비밀번호는 <b>이 브라우저 밖으로 나가지 않습니다</b>. 리포트를 만들 때 <b>매출 통계와 예측 결과만</b> 다온시스템 서버(AWS 서울)에 보관해 서비스 개선에 씁니다.</p>
       <details class="guide trial"><summary>무료 시범 안내 — 기간·범위·자료 처리</summary>
         <ul class="small">
           <li><b>대상</b>: 다온시스템 고객 매장을 대상으로 한 제한된 무료 체험입니다.</li>
           <li><b>범위</b>: ① AI 매출예측 리포트와 ② AI 마케팅·홍보 모두 무료입니다.</li>
           <li><b>기간</b>: 시범 기간 동안 무료이며, 다온시스템 고객사는 계속 무상 지원합니다.</li>
-          <li><b>자료 처리</b>: 시범 기간 동안 자료는 이 브라우저에만 있고, '저장된 자료 지우기'로 언제든 지울 수 있습니다. 브라우저 기록을 지우면 함께 지워집니다.</li>
+          <li class="srv-off"><b>자료 처리</b>: 시범 기간 동안 자료는 이 브라우저에만 있고, '저장된 자료 지우기'로 언제든 지울 수 있습니다. 브라우저 기록을 지우면 함께 지워집니다.</li>
+          <li class="srv-on"><b>자료 처리</b>: 엑셀은 이 브라우저 안에서 읽습니다. 리포트를 만들 때 매출 통계(일별·월별·시간대·상품별 매출)와 예측 결과를 다온시스템 서버(AWS 서울)에 보관하고, 서비스 개선에만 씁니다. 다른 곳에 제공하지 않으며, 시범이 끝나고 1년 뒤 또는 요청하시면 지웁니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</li>
           <li><b>예측</b>: 지난 매출로 계산한 참고값입니다. 실행 여부는 점주님이 정하십니다.</li>
         </ul>
       </details>
@@ -92,12 +94,22 @@
           <label>내 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
           <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
         </div>
+        <div class="consent srv-on">
+          <label class="check"><input type="checkbox" name="agree" value="1"> <span><b>(필수) 시범 참여 조건 — 자료 보관에 동의합니다.</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 서울)에 보관합니다. 서비스 개선에만 쓰고, 시범 종료 1년 뒤 또는 요청 시 지웁니다.</span></label>
+          <details class="small"><summary>보내는 것 · 보내지 않는 것</summary>
+            <ul>
+              <li><b>보냄</b>: 매장 구분·세부 업종·시·도, 일별·월별·시간대·상품별·주문채널별 매출 표, 예측 결과(3개월 시나리오·4주 날짜별 예측·회귀식·검증 오차), 서버가 정한 매장 번호</li>
+              <li><b>보내지 않음</b>: 엑셀 원본과 파일 이름, 법인명·사업자번호, 매장명(POS의 매장 이름은 '구역1'처럼 바꿈), 연락처, 아이디·비밀번호, 홍보글</li>
+            </ul>
+          </details>
+        </div>
         <button type="submit">가입하기</button>
         <div class="notice small">
           <b>시범 계정 안내</b>
           <p><b>아이디와 비밀번호는 직접 정합니다</b>. 비밀번호는 그대로 저장하지 않고 풀 수 없게 바꾼 값만 이 브라우저에 둡니다. 다른 사이트와 같은 비밀번호는 쓰지 마세요.</p>
           <p><b>비밀번호를 잊으면 찾을 수 없습니다</b>. 이때는 브라우저의 이 사이트 자료를 지우고 다시 가입해 주세요.</p>
-          <p>가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
+          <p class="srv-off">가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
+          <p class="srv-on">가입 정보와 올린 자료는 이 브라우저에 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
         </div>
       </form>
     </div>
@@ -152,6 +164,7 @@
       <h2><span class="num">3</span> 리포트 요청</h2>
       <p>클과장이 지난 매출을 정리하고, 앞으로 4주는 날짜별로, 다음 3개월은 보수·기준·낙관으로 예측합니다. 맨 위 '점주 한 장'에 다음 2주와 할 일 3가지가 나옵니다. 숫자는 모두 코드가 계산하고, 문장은 그 숫자로만 씁니다.</p>
       <button id="request" disabled>리포트 요청</button>
+      <div id="srv-box" class="srv-box srv-on"></div>
     </div>
 
     <div class="svc-head"><span class="svc-no">서비스 2</span><h2>AI 마케팅·홍보</h2><span id="svc2-state" class="tag"></span></div>
@@ -176,6 +189,6 @@
 
 <div id="toast" class="toast" hidden></div>
 <footer class="site-foot">AI 매장비서 클과장 · 무료 시범 서비스 · 다온시스템 · 숫자는 코드가, 문장은 클과장이, 결정은 점주가.</footer>
-<script type="module" src="js/app.js?v=20261210d"></script>
+<script type="module" src="js/app.js?v=20261211a"></script>
 </body>
 </html>

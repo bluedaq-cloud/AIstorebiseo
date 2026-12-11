@@ -63,6 +63,18 @@ details.step[open] summary::after { content: '닫기 ▴'; }
 /* 리포트 */
 .rp-bar { display: flex; justify-content: space-between; margin-bottom: 14px; }
 .rp-bottom { margin: 18px 0 0; }
+/* 서버 보관: SERVER_URL이 있을 때만 (body.srv) */
+body:not(.srv) .srv-on, body.srv .srv-off { display: none !important; }
+.consent { background: #f4f8ff; border: 1px solid #cfe0fb; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.consent details { margin-top: 6px; }
+.consent ul { margin: 6px 0 0; padding-left: 18px; }
+.srv-box { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.srv-box .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+.srv-box input[type=password] { max-width: 220px; }
+.cta .srv-box, .cta .srv-box label.check, .cta .srv-box summary { color: #dbe3f1; }
+.cta .srv-box b { color: #fff; }
+.cta .srv-box .warn { color: #ffd08a; }
+.srv-box pre { color: var(--ink); max-height: 320px; overflow: auto; background: #f7f7f9; padding: 8px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; }
 #report-slot h4 { margin: 16px 0 6px; font-size: 15px; color: var(--navy); }
 .report { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 34px 38px; }
 .rp-kicker { color: var(--orange); font-weight: 700; font-size: 13px; letter-spacing: .04em; }

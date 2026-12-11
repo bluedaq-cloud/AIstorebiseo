@@ -1,0 +1,256 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  AI 매장비서 클과장 — 시범 매장의 매출 통계·예측 리포트 받기 (서울 리전 권장).
+  가입(POST /register): 시범 참여 코드 확인 → 매장 번호·올리기 열쇠 발급.
+  받기(POST /upload): 열쇠 확인 → gzip JSON을 S3에 보관. 브라우저는 보내기만 하고 읽어 오지 않는다.
+  이 파일에는 비밀값이 없다. 시범 참여 코드는 스택을 만들 때 입력한다.
+
+Parameters:
+  TrialCode:
+    Type: String
+    NoEcho: true
+    MinLength: 4
+    Description: 시범 참여 코드 (가입 화면에서 매장이 입력하는 공통 코드). 화면에 표시되지 않는다.
+  AllowedOrigins:
+    Type: CommaDelimitedList
+    Default: https://bluedaq-cloud.github.io
+    Description: 요청을 받을 사이트 주소 (쉼표로 여러 개). 로컬 시험이 필요하면 http://localhost:8765 를 더한다.
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: (선택) 월 요금 알림을 받을 이메일. 비워 두면 예산 알림을 만들지 않는다.
+  MonthlyBudgetUSD:
+    Type: Number
+    Default: 5
+    Description: 예산 알림 기준 금액(달러, 월). 실제 요금이 80%를 넘으면 메일이 간다.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref AlertEmail, '']]
+
+Resources:
+  # ── 저장소 ─────────────────────────────────────────
+  StoresTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: storeId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: storeId, KeyType: HASH }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      # 암호화는 DynamoDB 기본값(AWS 소유 키, 무료)
+
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt DataBucket.Arn, !Sub '${DataBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  # ── 함수 ───────────────────────────────────────────
+  FnLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+
+  FnRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: least-privilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub '${FnLogs.Arn}:*'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+                Resource: !GetAtt StoresTable.Arn
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub '${DataBucket.Arn}/stores/*'
+
+  Fn:
+    Type: AWS::Lambda::Function
+    Properties:
+      Description: 클과장 시범 — 매장 가입·통계 받기
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      Handler: index.handler
+      MemorySize: 256
+      Timeout: 10
+      Role: !GetAtt FnRole.Arn
+      LoggingConfig: { LogGroup: !Ref FnLogs }
+      Environment:
+        Variables:
+          TABLE: !Ref StoresTable
+          BUCKET: !Ref DataBucket
+          TRIAL_CODE: !Ref TrialCode
+          MAX_BODY: '1500000'
+          MAX_JSON: '8000000'
+      Code:
+        # 이 코드는 server/test/ 의 시험이 그대로 꺼내 돌린다 — 고치면 시험도 다시 돌린다
+        ZipFile: |
+          const { DynamoDBClient, GetItemCommand, PutItemCommand, UpdateItemCommand } = require('@aws-sdk/client-dynamodb');
+          const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+          const crypto = require('crypto'), zlib = require('zlib');
+          const db = new DynamoDBClient({}), s3 = new S3Client({}), E = process.env;
+          const H = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+          const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+          const R = (c, b) => ({ statusCode: c, headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+          const S = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+          exports.handler = async (ev) => {
+            let raw = ev.body || '';
+            if (raw.length > +E.MAX_BODY) return R(413, { error: 'too_large' });
+            if (ev.isBase64Encoded) raw = Buffer.from(raw, 'base64').toString();
+            let b;
+            try { b = JSON.parse(raw); } catch { return R(400, { error: 'json' }); }
+            if (!b || typeof b !== 'object') return R(400, { error: 'json' });
+            try {
+              if (ev.rawPath === '/register') {
+                if (typeof b.code !== 'string' || !same(H(b.code), H(E.TRIAL_CODE))) return R(403, { error: 'code' });
+                const storeId = 's_' + crypto.randomBytes(9).toString('base64url');
+                const key = crypto.randomBytes(24).toString('base64url');
+                await db.send(new PutItemCommand({ TableName: E.TABLE, ConditionExpression: 'attribute_not_exists(storeId)', Item: {
+                  storeId: { S: storeId }, keyHash: { S: H(key) }, created: { S: new Date().toISOString() }, uploads: { N: '0' },
+                  storeType: { S: ['food', 'retail'].includes(b.storeType) ? b.storeType : '' },
+                  industry: { S: S(b.industry, 40) }, sido: { S: S(b.sido, 10) }, site: { S: S(b.site, 20) } } }));
+                return R(200, { storeId, key });
+              }
+              if (ev.rawPath === '/upload') {
+                if (!/^s_[\w-]{12}$/.test(b.storeId || '') || typeof b.key !== 'string') return R(401, { error: 'auth' });
+                const it = (await db.send(new GetItemCommand({ TableName: E.TABLE, Key: { storeId: { S: b.storeId } } }))).Item;
+                if (!it || !same(it.keyHash.S, H(b.key))) return R(401, { error: 'auth' });
+                if (b.schema !== 1 || typeof b.gz !== 'string') return R(400, { error: 'shape' });
+                const gz = Buffer.from(b.gz, 'base64');
+                let o;
+                try { o = JSON.parse(zlib.gunzipSync(gz, { maxOutputLength: +E.MAX_JSON }).toString()); } catch { return R(400, { error: 'payload' }); }
+                if (!o || o.schema !== 1 || typeof o.tables !== 'object' || !o.tables) return R(400, { error: 'shape' });
+                const now = new Date().toISOString();
+                const k = `stores/${b.storeId}/${now.slice(0, 10)}/${now.slice(11, 19).replace(/:/g, '')}-${crypto.randomBytes(3).toString('hex')}.json.gz`;
+                await s3.send(new PutObjectCommand({ Bucket: E.BUCKET, Key: k, Body: gz, ContentType: 'application/json', ContentEncoding: 'gzip' }));
+                await db.send(new UpdateItemCommand({ TableName: E.TABLE, Key: { storeId: { S: b.storeId } },
+                  UpdateExpression: 'SET lastUpload = :t, lastKey = :k ADD uploads :one',
+                  ExpressionAttributeValues: { ':t': { S: now }, ':k': { S: k }, ':one': { N: '1' } } }));
+                return R(200, { ok: true, at: now });
+              }
+              return R(404, { error: 'route' });
+            } catch (e) {
+              console.log('error', e.name);
+              return R(500, { error: 'server' });
+            }
+          };
+
+  # ── 받기 주소 (HTTP API) ───────────────────────────
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-api'
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: !Ref AllowedOrigins
+        AllowMethods: [POST]
+        AllowHeaders: [content-type]
+        MaxAge: 3600
+
+  ApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Fn.Arn
+      PayloadFormatVersion: '2.0'
+
+  RegisterRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /register
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  UploadRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /upload
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  ApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 5
+
+  ApiInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Fn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*'
+
+  # ── 요금 알림 (선택) ───────────────────────────────
+  Budget:
+    Type: AWS::Budgets::Budget
+    Condition: HasEmail
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUSD, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  ApiUrl:
+    Description: 받기 주소 — 이 값을 클과장에게 알려 주면 사이트(js/server.js)에 연결한다
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.amazonaws.com'
+  DataBucketName:
+    Description: 매출 통계·리포트가 쌓이는 S3 버킷 (stores/매장번호/날짜/…json.gz)
+    Value: !Ref DataBucket
+  StoresTableName:
+    Description: 매장 표 (매장 번호, 매장 구분·업종·시도, 올린 횟수·마지막 날)
+    Value: !Ref StoresTable

@@ -1,6 +1,7 @@
 // 화면 흐름 — 로그인/가입 → [서비스 1] 자료 올리기 → 설정 → 리포트 요청
 //                         → [서비스 2] 리포트가 넘긴 홍보 기회 → 게시글 초안 (리포트를 받아야 열림)
-// 모든 정보는 이 브라우저(localStorage)에만 저장한다. 서버로 보내는 것은 없다.
+// 가입 정보·올린 자료는 이 브라우저(localStorage)에 저장한다.
+// 서버 보관(js/server.js)은 SERVER_URL이 있을 때만: 리포트를 만들 때 매출 통계와 예측 결과를 보낸다(엑셀 원본·매장명·연락처·아이디·비밀번호 제외).
 
 import { loadFiles } from './adapters.js?v=20261210d';
 import { analyze } from './analysis.js?v=20261210d';
@@ -10,6 +11,9 @@ import { demoTables, DEMO_STORES } from './demo.js?v=20261210d';
 import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js?v=20261210d';
 import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js?v=20261210d';
 import { mergeData, slimData, monthCoverage } from './store.js?v=20261210d';
+import { serverOn, registerStore, buildPayload, sendPayload, retryOutbox, lastSent, hasOutbox } from './server.js?v=20261211a';
+
+if (serverOn()) document.body.classList.add('srv');
 
 // 시범 참여 코드(가입할 때만, 예전 계정은 첫 로그인 때 한 번)의 SHA-256 값 (원문은 저장소에 두지 않는다)
 const PW_HASH = '2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8';
@@ -96,8 +100,19 @@ $('#signup-form').addEventListener('submit', async (e) => {
   if (pw.toLowerCase() === id) { toast('비밀번호를 아이디와 다르게 정해 주세요.', true); return; }
   // 연락처·주소는 받지 않는다. 매장명·업종·지역은 선택이며 이 브라우저에만 저장된다.
   const f = Object.fromEntries(['name', 'industry', 'region'].map((k) => [k, String(fd.get(k) || '').trim()]));
-  const u = { id, ...f, storeType: fd.get('storeType') === 'retail' ? 'retail' : 'food', createdAt: new Date().toISOString(),
-    settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] }, pw: await makePw(pw) };
+  const storeType = fd.get('storeType') === 'retail' ? 'retail' : 'food';
+  // 서버 보관을 켠 경우: 자료 보관 동의(필수) → 서버가 시범 참여 코드를 확인하고 매장 번호를 준다
+  let server = null;
+  if (serverOn()) {
+    if (!fd.has('agree')) { toast('시범 참여 조건(자료 보관)에 동의해 주세요.', true); return; }
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    const r = await registerStore({ code: String(fd.get('code') || ''), storeType, industry: f.industry, region: f.region });
+    btn.disabled = false;
+    if (!r.ok) { toast(r.reason === 'code' ? '시범 참여 코드가 맞지 않습니다.' : '서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 가입해 주세요.', true); return; }
+    server = r.server;
+  }
+  const u = { id, ...f, storeType, createdAt: new Date().toISOString(),
+    settings: { vacations: DEFAULT_VACATIONS, useVacation: true, extraHolidays: [], removedHolidays: [] }, pw: await makePw(pw), ...(server ? { server, agreedAt: server.at } : {}) };
   saveUsers([...users(), u]);
   e.target.reset(); idOk = ''; $('#id-msg').textContent = ''; $('#id-msg').className = 'id-msg small';
   $('#issued').innerHTML = `<b>${id}</b> 아이디로 가입했습니다(${TYPE_LABEL[u.storeType]}). 방금 정한 <b>내 비밀번호</b>로 로그인하세요.`;
@@ -171,7 +186,34 @@ function openHome() {
   renderFiles();
   renderSettings(u);
   renderSvc2();
+  renderServer();
   show('home');
+  if (serverOn() && u.server && hasOutbox(u.id)) retryOutbox(u.id).then(renderServer);
+}
+
+// ── 서버 보관 상태 ───────────────────────────────────
+const dt = (iso) => new Date(iso).toLocaleString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+function renderServer() {
+  const box = $('#srv-box'), u = current();
+  if (!box || !u || !serverOn()) return;
+  if (!u.server) {
+    // 서버를 붙이기 전에 가입한 계정: 시범 참여 코드와 동의를 한 번 받아 매장 번호를 받는다
+    box.innerHTML = `<p><b>서버 연결이 필요합니다.</b> 이 계정은 서버 보관을 시작하기 전에 가입했습니다. 시범 참여 조건(자료 보관)에 동의하고 시범 참여 코드를 한 번 넣어 주세요.</p>
+      <label class="check"><input type="checkbox" id="srv-agree"> <span><b>(필수)</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 서울)에 보관하는 데 동의합니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</span></label>
+      <div class="row"><input id="srv-code" type="password" autocomplete="off" placeholder="시범 참여 코드"><button type="button" id="srv-connect" class="secondary">서버 연결</button></div>`;
+    $('#srv-connect').addEventListener('click', async () => {
+      if (!$('#srv-agree').checked) { toast('자료 보관에 동의해 주세요.', true); return; }
+      const r = await registerStore({ code: $('#srv-code').value, storeType: typeOf(u), industry: u.industry, region: u.region });
+      if (!r.ok) { toast(r.reason === 'code' ? '시범 참여 코드가 맞지 않습니다.' : '서버에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.', true); return; }
+      const all = users(), me = all.find((x) => x.id === u.id); me.server = r.server; me.agreedAt = r.server.at; saveUsers(all);
+      toast('서버에 연결했습니다. 다음 리포트부터 매출 통계와 예측 결과를 보관합니다.');
+      renderServer();
+    });
+    return;
+  }
+  const last = lastSent(u.id);
+  box.innerHTML = `<p>☁️ <b>서버 보관</b>: ${last ? `마지막으로 ${dt(last.sentAt)}에 보냈습니다(약 ${last.kb}KB).` : '리포트를 요청하면 매출 통계와 예측 결과를 보냅니다.'}${hasOutbox(u.id) ? ' <span class="warn">보내지 못한 자료가 있어 다음에 다시 보냅니다.</span>' : ''}</p>
+    ${last?.preview ? `<details><summary>보낸 내용 보기</summary><pre>${esc(last.preview)}</pre></details>` : ''}`;
 }
 
 const ML = (m) => `${m.slice(2, 4)}년 ${+m.slice(5)}월`;
@@ -354,6 +396,11 @@ $('#request').addEventListener('click', () => {
         const h = res.mode === 'monthly' ? buildHandoffMonthly(res, typeOf(u)) : buildHandoff(res, typeOf(u));
         if (h.ops.length) localStorage.setItem(K.handoff(u.id), JSON.stringify(h));
         toast(first ? '서비스 2 · AI 마케팅·홍보가 열렸습니다. 리포트 위의 버튼으로 이동하세요.' : '홍보 기회를 새 리포트 기준으로 바꿨습니다.');
+        // 서버 보관: 리포트와 같은 자료로 만든 통계·예측 결과를 보낸다 (실패해도 리포트는 그대로)
+        if (serverOn() && u.server) {
+          const payload = buildPayload({ tables: session.tables, res, store: { ...u, storeType: typeOf(u) }, fileInfo: session.fileInfo, checks: session.checks });
+          sendPayload(u.id, u.server, payload).then(renderServer).catch((err) => console.warn('서버 보관 실패', err));
+        }
       }
     }
     catch (err) { console.error(err); toast('리포트를 만들지 못했습니다: ' + err.message, true); }
