@@ -1,15 +1,58 @@
 // 월 단위 리포트 — 일별 매출 파일 없이 '월별 합계 + 달별 상품 판매' 파일만 주는 POS용.
 // 날짜별 예측은 할 수 없으므로: 월 흐름 · 할인과 매출 · 명절 달 · 상품(새로 자리 잡은 상품·줄어든 상품)
 // · 보충 기준 · 다음 3개월 범위를 보여 준다. 숫자는 모두 여기서 계산하고, 문장은 그 숫자로만 쓴다.
+// 월 합계가 10개월 이상이면 2단계 예측과 같은 월 회귀식 ln(하루 평균 실매출) = 상품할인 중 + 휴일 수 (+ 방학 일수)를 만들고,
+// 검정·적합도·지난달 맞히기 기준을 넘으면 다음 3개월 예측에 쓴다(못 넘으면 최근 흐름 방식 + 회귀식은 참고로만).
 
 import { makeCalendar, daysInMonth, nextMonth } from './calendar.js?v=20261210d';
-import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js?v=20261210d';
+import { ols } from './stats.js?v=20261210d';
+import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js?v=20261211a';
 
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const avg = (a, f) => (a.length ? sum(a, f) / a.length : 0);
 const median = (a) => { const s = [...a].sort((x, y) => x - y); const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
 const ylabel = (ym) => `${ym.slice(2, 4)}년 ${+ym.slice(5)}월`;
 const n1 = (v) => (v >= 10 ? Math.round(v).toLocaleString() : v.toFixed(1));
+const pv = (p) => (p == null ? '-' : p < 0.001 ? '<0.001' : p.toFixed(3));
+const sigTxt = (p) => (p < 0.05 ? '유의함' : p < 0.1 ? '10% 수준에서만 유의' : '유의하지 않음');
+const okBad = (ok, mid) => (ok ? '좋음' : mid ? '보통' : '낮음');
+const VAR_DEF = { '상품할인 중': '할인금액이 할인 전 매출의 3% 이상인 달 = 1', '휴일 수': '그 달 토·일·공휴일 수', '방학 일수': '그 달 방학 일수' };
+
+// 월 회귀식 설명·검정 (월 단위 리포트 2부)
+function monthModelHtml(r) {
+  const mm = r.monthModel;
+  if (!mm) {
+    return r.meta.n < 10 ? `<p class="note">월 합계가 10개월 이상이면 상품할인·휴일 수로 <b>월 회귀식</b>을 만들어 예측합니다(지금 ${r.meta.n}개월).</p>` : '';
+  }
+  const promoC = mm.coefs.find((c) => c.name === '상품할인 중');
+  const why = [mm.Fp >= 0.05 ? `식 전체가 5% 수준에서 유의하지 않습니다(p ${pv(mm.Fp)})` : '', mm.adjR2 < 0.3 ? `설명력이 ${Math.round(mm.adjR2 * 100)}%(수정 R²)에 그칩니다` : '',
+    mm.bt && Math.abs(mm.bt.err) > 0.2 ? `지난달 맞히기 오차가 ${P(mm.bt.err)}입니다` : ''].filter(Boolean).join('. ');
+  const lead = mm.used
+    ? `<p><b>예측 방법: 월 회귀식.</b> 월 합계 ${mm.n}개월(${mlabel(mm.from)}~${mlabel(mm.to)})로 ln(하루 평균 실매출) = ${mm.names.join(' + ')} 식을 만들어, 다음 달들의 휴일 수${mm.names.includes('방학 일수') ? '·방학 일수' : ''}를 넣고 그달 날수를 곱했습니다. 상품할인은 ${mlabel(mm.to)}처럼 ${mm.promoNow ? '계속한다' : '하지 않는다'}고 보았습니다.${promoC ? ` 상품할인(할인율 3% 이상) 중인 달은 하루 평균이 약 <b>${P0(Math.exp(promoC.b) - 1)}</b>(p ${pv(promoC.p)}).` : ''} 범위는 회귀식 오차(±${Math.round(mm.band * 100)}%)입니다.</p>`
+    : `<p><b>월 회귀식도 만들어 보았지만</b> 예측에 쓰기에는 아직 이릅니다 — ${why}. 그래서 예측은 위의 최근 흐름 방식으로 냈고, 회귀식은 참고로만 둡니다. 월 자료가 더 쌓이면 다시 판단합니다.</p>`;
+  const mAC = mm.bg && mm.bg.p < 0.05;
+  const sigRows = [
+    ['식 전체 (F검정)', `F(${mm.k}, ${mm.df}) = ${mm.F.toFixed(2)}`, pv(mm.Fp), ...(mAC ? ['-'] : []), sigTxt(mm.Fp)],
+    ...mm.coefs.map((c) => [`${c.name} (t검정)`, `t = ${c.t.toFixed(2)}`, pv(c.p), ...(mAC ? [pv(c.hacP)] : []), sigTxt(mAC ? c.hacP : c.p)]),
+  ];
+  const fitRows = [
+    ['결정계수 R² / 수정 R² (월별 변동)', `${mm.r2.toFixed(3)} / ${mm.adjR2.toFixed(3)}`, '0.5 이상 좋음 · 0.3~0.5 보통', okBad(mm.adjR2 >= 0.5, mm.adjR2 >= 0.3)],
+    ...(mm.bt ? [[`지난달 맞히기 — ${mlabel(mm.bt.month)} 합계 오차`, P(mm.bt.err), '±10% 이내 좋음 · ±20%까지 보통', okBad(Math.abs(mm.bt.err) <= 0.1, Math.abs(mm.bt.err) <= 0.2)]] : []),
+    ...(mm.bg ? [['잔차 자기상관 (더빈-왓슨 · BG 검정)', `${mm.dw.toFixed(2)} · p ${pv(mm.bg.p)}`, 'BG p 0.05 이상이면 문제 없음', mAC ? '있음 → 보정 p값 사용' : '없음']] : []),
+    ...(mm.jb ? [['잔차 정규성 (Jarque-Bera)', `${mm.jb.stat.toFixed(2)} · p ${pv(mm.jb.p)}`, 'p 0.05 이상이면 정규분포로 봄', mm.jb.p >= 0.05 ? '문제 없음' : '치우침 있음']] : []),
+    ...(mm.bp ? [['잔차 등분산 (Breusch-Pagan)', `${mm.bp.stat.toFixed(2)} · p ${pv(mm.bp.p)}`, 'p 0.05 이상이면 등분산', mm.bp.p >= 0.05 ? '문제 없음' : '달마다 오차 크기가 다름']] : []),
+  ];
+  return `${lead}
+    <details class="stat"><summary>통계 자세히 보기 — 월 회귀식·계수·검정</summary>
+      <p>월 ${mm.n}개(${mlabel(mm.from)}~${mlabel(mm.to)}) · R² ${mm.r2.toFixed(3)}(수정 R² ${mm.adjR2.toFixed(3)}) · F p ${pv(mm.Fp)}. 예측할 때는 하루 평균에 그달 날수를 곱합니다. 월 자료는 수가 적어 p값이 흔들릴 수 있습니다.</p>
+      <p class="eq">ln(하루 평균 실매출) = ${mm.b0.toFixed(3)} ${mm.coefs.map((c) => `${c.b >= 0 ? '+' : '−'} ${Math.abs(c.b).toFixed(3)}·${c.name}`).join(' ')}</p>
+      ${table(['변수', '정의', '계수', '매출 영향', '95% 신뢰구간', 'p값'], mm.coefs.map((c) => [c.name, VAR_DEF[c.name] || '', c.b.toFixed(3), c.name === '상품할인 중' ? P0(Math.exp(c.b) - 1) : `하루당 ${P(Math.exp(c.b) - 1)}`, `${c.lo.toFixed(3)} ~ ${c.hi.toFixed(3)}`, pv(c.p)]))}
+      ${table(['검정', '통계량', 'p값', ...(mAC ? ['보정 p값'] : []), '판정'], sigRows)}
+      ${table(['적합도 지표', '값', '기준', '판정'], fitRows)}
+      ${mAC ? `<p class="note">이웃한 달의 오차가 이어져 있어 변수 판정은 보정 p값(Newey-West, 시차 ${mm.hacLag}개월)으로 했습니다.</p>` : ''}
+      <p class="note">예측에 쓰는 기준: 식 전체 유의(p&lt;0.05) · 수정 R² 0.3 이상 · 지난달 합계 오차 ±20% 이내. 지금은 <b>${mm.used ? '기준을 넘어 예측에 씀' : '기준에 못 미쳐 참고로만 둠'}</b>.</p>
+    </details>`;
+}
 
 // 일별 자료가 모자라고 월 합계가 3개월 이상이면 월 단위로 만든다
 export const canMonthly = (tables) => (tables?.monthly || []).filter((m) => m.sales > 0).length >= 3;
@@ -46,14 +89,48 @@ export function analyzeMonthly(tables, settings = {}) {
     return hs.length ? { month: m.month, name: hs[0].name.replace(/^대체공휴일\((.+)\)$/, '$1'), ratio: m.dailyAvg / med } : null;
   }).filter(Boolean);
 
-  // 다음 3개월: 최근 3개월 하루 평균 × 그달 날수, 흐름의 절반만 이어진다고 본다. 범위는 흐름선에서 벗어난 폭.
+  // 월 회귀 — 2단계 예측의 월 회귀식과 같은 식. 학습 기간에 값이 변하지 않는 변수는 뺀다.
+  const PROMO = 0.03;
+  const dates = (m) => Array.from({ length: daysInMonth(m) }, (_, i) => `${m}-${String(i + 1).padStart(2, '0')}`);
+  const restN = (m) => dates(m).filter((d) => cal.isRestDay(d)).length;
+  const vacN = (m) => dates(m).filter((d) => cal.isVacation(d)).length;
+  const useVacM = cal.useVacation && settings.storeType && settings.storeType !== 'retail';   // 방학은 외식 매장만 (2단계와 같음)
+  const FEATS = [['상품할인 중', (x) => (x.discRate >= PROMO ? 1 : 0)], ['휴일 수', (x) => restN(x.month)], ...(useVacM ? [['방학 일수', (x) => vacN(x.month)]] : [])];
+  const fitM = (S) => {
+    if (S.length < 10) return null;
+    const feats = FEATS.filter(([, f]) => new Set(S.map(f)).size > 1);
+    if (!feats.length) return null;
+    const m = ols(S.map((x) => feats.map(([, f]) => f(x))), S.map((x) => Math.log(x.dailyAvg)), feats.map(([nm]) => nm));
+    if (!m || m.df < 3) return null;
+    const promo = S[S.length - 1].discRate;   // 앞으로도 마지막 달의 할인 여부가 이어진다고 본다
+    return { m, feats, S, daily: (month) => Math.exp(m.predict(feats.map(([, f]) => f({ month, discRate: promo })))) * m.smear };
+  };
+  const MF = fitM(M);
+  let mm = null;
+  if (MF) {
+    const { m } = MF;
+    // 지난달 맞히기: 마지막 달을 빼고 만든 식으로 마지막 달 합계를 맞혀 본다
+    const P1 = fitM(M.slice(0, -1));
+    const bt = P1 ? { month: last.month, pred: P1.daily(last.month) * last.days, err: P1.daily(last.month) * last.days / last.sales - 1 } : null;
+    const s = Math.sqrt(m.sse / m.df);
+    const used = m.Fp < 0.05 && m.adjR2 >= 0.3 && (!bt || Math.abs(bt.err) <= 0.2);
+    mm = { names: MF.feats.map(([nm]) => nm), n: m.n, from: M[0].month, to: last.month, promoNow: last.discRate >= PROMO,
+      r2: m.r2, adjR2: m.adjR2, F: m.F, Fp: m.Fp, df: m.df, k: m.k, b0: m.coefs[0].b, dw: m.dw, bg: m.bg, jb: m.jb, bp: m.bp, hacLag: m.hac?.lag,
+      coefs: m.coefs.slice(1).map((c, i) => ({ name: c.name, b: c.b, se: c.se, t: c.t, p: c.p, lo: c.lo, hi: c.hi, hacP: m.hac?.coefs[i + 1]?.p })),
+      bt, s, used, band: Math.max(0.1, 1.28 * s) };
+  }
+
+  // 다음 3개월: 월 회귀식을 쓸 수 있으면 그 식으로(범위 = 회귀식 오차), 아니면 최근 3개월 하루 평균 × 그달 날수에
+  // 흐름의 절반만 이어진다고 본다(범위 = 흐름선에서 벗어난 폭).
   const base = avg(M.slice(-3), (m) => m.dailyAvg);
-  const band = Math.max(0.1, 1.28 * sig);
+  const useReg = !!mm?.used;
+  const band = useReg ? mm.band : Math.max(0.1, 1.28 * sig);
   const ahead = [1, 2, 3].map((k) => {
     const month = nextMonth(last.month, k), days = daysInMonth(month);
-    const d = base * Math.pow(1 + trM / 2, k);
+    const d = useReg ? MF.daily(month) : base * Math.pow(1 + trM / 2, k);
     const hol = cal.holidaysBetween(`${month}-01`, `${month}-${String(days).padStart(2, '0')}`);
-    return { month, days, dailyAvg: d, 기준: d * days, lo: d * days * Math.exp(-band), hi: d * days * Math.exp(band), hol };
+    return { month, days, dailyAvg: d, 기준: d * days, lo: d * days * Math.exp(-band), hi: d * days * Math.exp(band), hol,
+      ...(useReg ? { restDays: restN(month), vacDays: useVacM ? vacN(month) : null } : {}) };
   });
 
   // 지난달 수준이 이어질 때 — 새 상품·행사로 수준이 바뀐 매장은 이쪽에 가까울 수 있다
@@ -70,7 +147,7 @@ export function analyzeMonthly(tables, settings = {}) {
     checks.push({ month: p, ok: Math.min(dG, dS) <= 0.01, basis: dG <= dS ? '매출금액(할인 전)' : '실매출', diff: Math.min(dG, dS), ps });
   }
 
-  return { mode: 'monthly', months: M, last, prev, trM, sig, band, odd, holMonths, med, base, ahead, lastLevel, products, checks,
+  return { mode: 'monthly', months: M, last, prev, trM, sig, band, odd, holMonths, med, base, ahead, lastLevel, products, checks, monthModel: mm, method: useReg ? '월 회귀' : '최근 흐름',
     meta: { first: M[0].month, last: last.month, n, hasProducts: !!products, calendar: cal } };
 }
 
@@ -171,7 +248,9 @@ export function renderMonthly(r, ctx) {
       <p class="big"><b>${억(A[0].기준)}</b> <small>범위 ${억(A[0].lo)} ~ ${억(A[0].hi)} · 하루 평균 약 ${만(A[0].dailyAvg)}원</small></p>
       <p class="note">${A.slice(1).map((a) => `${mlabel(a.month)} ${억(a.기준)}`).join(' · ')}.${holLine}</p>
       ${lvlLine ? `<p class="note">${lvlLine}</p>` : ''}
-      <p class="note small">근거: 월 합계 ${r.meta.n}개월. 최근 3개월 하루 평균에 1년 흐름(월 ${P(r.trM)})의 절반을 이었습니다. 범위는 지난 달들이 흐름에서 벗어났던 폭(±${Math.round(r.band * 100)}%)입니다.</p>
+      <p class="note small">근거: ${r.method === '월 회귀'
+        ? `월 합계 ${r.meta.n}개월로 만든 월 회귀식(${r.monthModel.names.join('·')}). 범위는 회귀식 오차(±${Math.round(r.band * 100)}%)입니다.`
+        : `월 합계 ${r.meta.n}개월. 최근 3개월 하루 평균에 1년 흐름(월 ${P(r.trM)})의 절반을 이었습니다. 범위는 지난 달들이 흐름에서 벗어났던 폭(±${Math.round(r.band * 100)}%)입니다.`}</p>
     </div>
     ${PR ? `<div class="o-card">
       <h3>${retail ? '보충 우선 상품' : '많이 나가는 메뉴'} <small>다음 7일 예상 판매량</small></h3>
@@ -218,7 +297,7 @@ export function renderMonthly(r, ctx) {
   }
 
   // ── 예측 ──
-  const fRows = A.map((a) => [ylabel(a.month), 억(a.기준), `${억(a.lo)} ~ ${억(a.hi)}`, 만(a.dailyAvg), a.hol.length ? esc([...new Set(a.hol.map((h) => h.name.replace(/^대체공휴일\((.+)\)$/, '$1')))].join(', ')) : '-']);
+  const fRows = A.map((a) => [ylabel(a.month), 억(a.기준), `${억(a.lo)} ~ ${억(a.hi)}`, 만(a.dailyAvg), ...(r.method === '월 회귀' ? [`${a.restDays}일`] : []), a.hol.length ? esc([...new Set(a.hol.map((h) => h.name.replace(/^대체공휴일\((.+)\)$/, '$1')))].join(', ')) : '-']);
 
   // ── 확인하지 못한 것 ──
   const unchecked = ['일별 매출 파일이 없어 요일·휴일 효과와 날짜별(앞으로 4주) 예측을 하지 못했습니다. POS에서 일자별 매출을 함께 내려받아 올리면 나옵니다.'];
@@ -254,10 +333,11 @@ export function renderMonthly(r, ctx) {
   <section id="m2">
     <h2>2부. 다음 3개월 예측</h2>
     ${lvlLine ? `<p>${lvlLine}</p>` : ''}
-    <p>최근 3개월(${M.slice(-3).map((m) => mlabel(m.month)).join('·')}) 하루 평균 ${만(r.base)}원에 그달 날수를 곱하고, 1년 흐름(월 ${P(r.trM)})은 절반만 이어진다고 보았습니다. 범위는 지난 ${r.meta.n}개월이 흐름에서 벗어났던 폭(±${Math.round(r.band * 100)}%)입니다.</p>
+    ${r.method === '월 회귀' ? '' : `<p>최근 3개월(${M.slice(-3).map((m) => mlabel(m.month)).join('·')}) 하루 평균 ${만(r.base)}원에 그달 날수를 곱하고, 1년 흐름(월 ${P(r.trM)})은 절반만 이어진다고 보았습니다. 범위는 지난 ${r.meta.n}개월이 흐름에서 벗어났던 폭(±${Math.round(r.band * 100)}%)입니다.</p>`}
+    ${monthModelHtml(r)}
     ${bars(A.map((a) => ({ label: mlabel(a.month), value: a.기준, lo: a.lo, hi: a.hi })), { note: '예상 매출(막대)과 범위(선), 백만 원' })}
-    ${table(['월', '예상(기준)', '범위', '하루 평균(만 원)', '공휴일'], fRows)}
-    <p class="note">요일·휴일·날씨·행사는 월 합계만으로는 따로 계산할 수 없어 반영하지 않았습니다. 매달 새 달 자료를 더하면 다시 계산합니다.</p>
+    ${table(['월', '예상(기준)', '범위', '하루 평균(만 원)', ...(r.method === '월 회귀' ? ['휴일 수'] : []), '공휴일'], fRows)}
+    <p class="note">${r.method === '월 회귀' ? '요일 구성·날씨·상품할인 외의 행사는' : '요일·휴일·날씨·행사는'} 월 합계만으로는 따로 계산할 수 없어 반영하지 않았습니다. 매달 새 달 자료를 더하면 다시 계산합니다.</p>
   </section>
 
   <section id="m3">
@@ -271,6 +351,6 @@ export function renderMonthly(r, ctx) {
     <ul>${unchecked.map((u) => `<li>${u}</li>`).join('')}</ul>
   </section>
 
-  <footer class="rp-foot">숫자는 모두 올린 자료에서 코드가 계산했습니다(브라우저 안에서 처리, 서버로 보내지 않음). 문장은 클과장이 그 숫자로만 썼습니다. 게시·발주·결제 등 결정은 점주가 합니다.</footer>
+  <footer class="rp-foot">숫자는 모두 올린 자료에서 코드가 계산했습니다(계산은 이 브라우저 안에서 했습니다). 문장은 클과장이 그 숫자로만 썼습니다. 게시·발주·결제 등 결정은 점주가 합니다.</footer>
 </article>`;
 }

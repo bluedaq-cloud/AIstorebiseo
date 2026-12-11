@@ -5,11 +5,11 @@
 
 import { loadFiles } from './adapters.js?v=20261210d';
 import { analyze } from './analysis.js?v=20261210d';
-import { renderReport } from './report.js?v=20261210d';
+import { renderReport } from './report.js?v=20261211a';
 import { DEFAULT_VACATIONS } from './calendar.js?v=20261210d';
 import { demoTables, DEMO_STORES } from './demo.js?v=20261210d';
 import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js?v=20261210d';
-import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js?v=20261210d';
+import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js?v=20261211a';
 import { mergeData, slimData, monthCoverage } from './store.js?v=20261210d';
 import { serverOn, registerStore, buildPayload, sendPayload, retryOutbox, lastSent, hasOutbox } from './server.js?v=20261211b';
 
@@ -376,7 +376,7 @@ $('#settings-form').addEventListener('submit', (e) => {
 // ── 리포트 요청 ──────────────────────────────────────
 function openReport(tables, store, checks, fileInfo, settings, { demo = false } = {}) {
   const monthly = (tables.daily || []).length < 28 && canMonthly(tables);
-  const res = monthly ? analyzeMonthly(tables, settings) : analyze(tables, { ...settings, storeType: store?.storeType });
+  const res = monthly ? analyzeMonthly(tables, { ...settings, storeType: store?.storeType }) : analyze(tables, { ...settings, storeType: store?.storeType });
   if (res.error) { toast(res.error, true); return null; }
   $('#report-slot').innerHTML = monthly ? renderMonthly(res, { store, checks, fileInfo, demo }) : renderReport(res, { store, checks, fileInfo, demo });
   $('#to-mkt').hidden = demo || !current();

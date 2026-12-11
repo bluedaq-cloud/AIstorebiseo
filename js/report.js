@@ -606,7 +606,7 @@ export function renderReport(r, ctx) {
     </details>
   </section>
 
-  <footer class="rp-foot">숫자는 모두 올린 자료에서 코드가 계산했습니다(브라우저 안에서 처리, 서버로 보내지 않음). 문장은 클과장이 그 숫자로만 썼습니다. 게시·발주·결제 등 결정은 점주가 합니다.</footer>
+  <footer class="rp-foot">숫자는 모두 올린 자료에서 코드가 계산했습니다(계산은 이 브라우저 안에서 했습니다). 문장은 클과장이 그 숫자로만 썼습니다. 게시·발주·결제 등 결정은 점주가 합니다.</footer>
 </article>`;
 }
 
