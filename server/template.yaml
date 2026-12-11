@@ -9,7 +9,7 @@ Parameters:
   TrialCodeHash:
     Type: String
     AllowedPattern: '^[0-9a-f]{64}$'
-    Default: 2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8
+    Default: f7319652b08efe63884dc50af70dbbb30da5fc6798ceeae2ff0c5dd63a1c982e
     Description: 시범 참여 코드의 SHA-256 해시(소문자 16진수 64자). 사이트 js/app.js의 PW_HASH와 같게 둔다. 코드를 바꾸면 둘 다 바꾼다.
   AllowedOrigins:
     Type: CommaDelimitedList

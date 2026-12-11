@@ -15,8 +15,9 @@ import { serverOn, registerStore, buildPayload, sendPayload, retryOutbox, lastSe
 
 if (serverOn()) document.body.classList.add('srv');
 
-// 시범 참여 코드(가입할 때만, 예전 계정은 첫 로그인 때 한 번)의 SHA-256 값 (원문은 저장소에 두지 않는다)
-const PW_HASH = '2c01c0c91aeb0ccde624289bcfa838df651e602ccbb16d315c8e21dcea5a77b8';
+// 시범 참여 코드(가입할 때만, 예전 계정은 첫 로그인 때 한 번)의 SHA-256 값.
+// 시범사업기간에는 임시코드 'daon'을 가입 화면에 공개한다(2026-12-11 대표 결정). 바꾸면 서버 스택의 TrialCodeHash도 같이 바꾼다.
+const PW_HASH = 'f7319652b08efe63884dc50af70dbbb30da5fc6798ceeae2ff0c5dd63a1c982e';
 const K = { users: 'aisb.users', session: 'aisb.session', data: (id) => `aisb.data.${id}`,
   handoff: (id) => `aisb.handoff.${id}`, post: (id) => `aisb.post.${id}` };
 const loadJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
@@ -198,9 +199,9 @@ function renderServer() {
   if (!box || !u || !serverOn()) return;
   if (!u.server) {
     // 서버를 붙이기 전에 가입한 계정: 시범 참여 코드와 동의를 한 번 받아 매장 번호를 받는다
-    box.innerHTML = `<p><b>서버 연결이 필요합니다.</b> 이 계정은 서버 보관을 시작하기 전에 가입했습니다. 시범 참여 조건(자료 보관)에 동의하고 시범 참여 코드를 한 번 넣어 주세요.</p>
+    box.innerHTML = `<p><b>서버 연결이 필요합니다.</b> 이 계정은 서버 보관을 시작하기 전에 가입했습니다. 시범 참여 조건(자료 보관)에 동의하고 시범 참여 코드를 한 번 넣어 주세요. <small>(시범사업기간 임시코드 : daon)</small></p>
       <label class="check"><input type="checkbox" id="srv-agree"> <span><b>(필수)</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 시드니(호주))에 보관하는 데 동의합니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</span></label>
-      <div class="row"><input id="srv-code" type="password" autocomplete="off" placeholder="시범 참여 코드"><button type="button" id="srv-connect" class="secondary">서버 연결</button></div>`;
+      <div class="row"><input id="srv-code" type="text" autocomplete="off" placeholder="시범 참여 코드"><button type="button" id="srv-connect" class="secondary">서버 연결</button></div>`;
     $('#srv-connect').addEventListener('click', async () => {
       if (!$('#srv-agree').checked) { toast('자료 보관에 동의해 주세요.', true); return; }
       const r = await registerStore({ code: $('#srv-code').value, storeType: typeOf(u), industry: u.industry, region: u.region });
