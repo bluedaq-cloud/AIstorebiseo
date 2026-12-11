@@ -1,4 +1,4 @@
-import { expandPeriod } from './adapters.js?v=20261210d';
+import { expandPeriod } from './adapters.js?v=20261211a';
 // 달별로 쌓기 — 새 달을 올리면 더하고, 같은 달·같은 종류를 다시 올리면 바꾼다.
 // 저장 모양: { tables: { daily, products, hourly, channels }, checks, fileInfo }
 

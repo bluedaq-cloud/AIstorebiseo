@@ -3,9 +3,9 @@
 // 가입 정보·올린 자료는 이 브라우저(localStorage)에 저장한다.
 // 서버 보관(js/server.js)은 SERVER_URL이 있을 때만: 리포트를 만들 때 매출 통계와 예측 결과를 보낸다(엑셀 원본·매장명·연락처·아이디·비밀번호 제외).
 
-import { loadFiles } from './adapters.js?v=20261210d';
-import { analyze } from './analysis.js?v=20261210d';
-import { renderReport } from './report.js?v=20261211a';
+import { loadFiles } from './adapters.js?v=20261211a';
+import { analyze } from './analysis.js?v=20261211a';
+import { renderReport } from './report.js?v=20261211b';
 import { DEFAULT_VACATIONS } from './calendar.js?v=20261210d';
 import { demoTables, DEMO_STORES } from './demo.js?v=20261210d';
 import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js?v=20261210d';

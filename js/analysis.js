@@ -20,6 +20,20 @@ export function analyze(tables, settings = {}) {
   const first = daily[0].date, last = daily[daily.length - 1].date;
   const d0 = toDate(first);
   const trendOf = (s) => (toDate(s) - d0) / 864e5 / 30; // 첫날부터 경과 개월
+  // 정기 휴무: 일별 파일 기간 안에서 매출이 0이거나 줄이 없는 날. 같은 요일(평일 공휴일은 'H')의 80% 이상이 휴무면
+  // 그 요일은 문을 닫는 날로 보고, 예측에서 0원으로 둔다 (예: 토·일·공휴일 휴무인 평일 영업 매장).
+  const dayType = (s) => (cal.isPublicHoliday(s) && !cal.isWeekend(s) ? 'H' : String(dow(s)));
+  const rawDates = tables.daily.map((d) => d.date).sort();
+  const rawFirst = rawDates[0] < first ? rawDates[0] : first, rawLast = rawDates[rawDates.length - 1] > last ? rawDates[rawDates.length - 1] : last;
+  const openSet = new Set(daily.map((d) => d.date));
+  const tyCount = {};
+  for (let s = rawFirst; s <= rawLast; s = addDays(s, 1)) {
+    const c = (tyCount[dayType(s)] ||= { n: 0, closed: 0 });
+    c.n++; if (!openSet.has(s)) c.closed++;
+  }
+  const closedTypes = new Set(Object.entries(tyCount).filter(([, c]) => c.n >= 2 && c.closed / c.n >= 0.8).map(([k]) => k));
+  const isClosed = (s) => closedTypes.has(dayType(s));
+  const covered = (m) => { let n = 0; for (let i = 1; i <= daysInMonth(m); i++) { const s = `${m}-${String(i).padStart(2, '0')}`; if (s >= rawFirst && s <= rawLast) n++; } return n; };
   const days = daily.map((d) => ({
     ...d, dow: dow(d.date), month: d.date.slice(0, 7),
     pub: cal.isPublicHoliday(d.date), hol: cal.holiday(d.date),
@@ -32,7 +46,7 @@ export function analyze(tables, settings = {}) {
     const wk = ds.filter((d) => !d.rest), rs = ds.filter((d) => d.rest);
     return { month: m, days: ds.length, sales, orders, discount, discRate: discount ? discount / (sales + discount) : 0, ticket: orders ? sales / orders : null, dailyAvg: sales / ds.length,
       weekendShare: sum(ds.filter((d) => d.weekend), (d) => d.sales) / sales,
-      weekdayAvg: avg(wk, (d) => d.sales), restAvg: avg(rs, (d) => d.sales), full: ds.length >= daysInMonth(m) - 1 };
+      weekdayAvg: avg(wk, (d) => d.sales), restAvg: avg(rs, (d) => d.sales), full: covered(m) >= daysInMonth(m) - 1 };
   });
   months.forEach((m, i) => { m.mom = i ? pct(m.sales, months[i - 1].sales) : null; });
   const fullMonths = months.filter((m) => m.full);
@@ -60,18 +74,21 @@ export function analyze(tables, settings = {}) {
   const base = normal.length >= 14 ? normal : days;
   const byDow = WEEKDAYS.map((w, i) => {
     const ds = base.filter((d) => d.dow === i);
-    return { dow: i, name: w, n: ds.length, avg: avg(ds, (d) => d.sales), orders: avg(ds, (d) => d.orders), ticket: sum(ds, (d) => d.orders) ? sum(ds, (d) => d.sales) / sum(ds, (d) => d.orders) : null };
+    return { dow: i, name: w, n: ds.length, closed: closedTypes.has(String(i)), avg: ds.length ? avg(ds, (d) => d.sales) : null, orders: avg(ds, (d) => d.orders), ticket: sum(ds, (d) => d.orders) ? sum(ds, (d) => d.sales) / sum(ds, (d) => d.orders) : null };
   });
   const midweek = avg(byDow.filter((d) => d.dow >= 2 && d.dow <= 4 && d.n), (d) => d.avg);
   byDow.forEach((d) => { d.ratio = midweek ? d.avg / midweek : null; });
-  const restWeek = avg(byDow.filter((d) => d.dow === 0 || d.dow === 6), (d) => d.avg);
-  const workWeek = avg(byDow.filter((d) => d.dow >= 1 && d.dow <= 5), (d) => d.avg);
+  const restWk = byDow.filter((d) => (d.dow === 0 || d.dow === 6) && d.n);
+  const restWeek = restWk.length ? avg(restWk, (d) => d.avg) : null;
+  const workWeek = avg(byDow.filter((d) => d.dow >= 1 && d.dow <= 5 && d.n), (d) => d.avg);
   const dowBasis = base === normal ? `${normal[0]?.date} ~ ${normal[normal.length - 1]?.date} (방학·공휴일 제외)` : '전체 기간';
 
   // 공휴일(평일에 걸린 날) — 평소 같은 요일 대비
   const pubDays = days.filter((d) => d.pub && !d.weekend).map((d) => ({ date: d.date, name: d.hol.name, sales: d.sales,
     ratio: byDow[d.dow].avg ? d.sales / byDow[d.dow].avg : null }));
-  const ticketCV = (() => { const t = byDow.filter((d) => d.ticket).map((d) => d.ticket); const m = avg(t, (x) => x); return Math.sqrt(avg(t, (x) => (x - m) ** 2)) / m; })();
+  // 평균 계산이 빈 요일(휴무)에 걸리지 않게
+  const ticketDow = byDow.filter((d) => d.n);
+  const ticketCV = (() => { const t = ticketDow.filter((d) => d.ticket).map((d) => d.ticket); const m = avg(t, (x) => x); return Math.sqrt(avg(t, (x) => (x - m) ** 2)) / m; })();
 
   // ── 1부: 시간대 변화 (첫 달 → 마지막 달) ──────────────────
   let hourly = null;
@@ -175,15 +192,20 @@ export function analyze(tables, settings = {}) {
   // ── 2부: 예측 모델 ───────────────────────────────────────
   const y = days.map((d) => Math.log(d.sales));
   const hasVac = days.some((d) => d.vac) && days.some((d) => !d.vac);
-  const coreNames = ['휴일', ...(hasVac ? ['방학'] : []), '추세'];
-  const coreRow = (d, t = d.t) => [d.rest ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t];
+  // 자료 안에서 값이 변하지 않는 변수는 뺀다 (예: 휴일에 문을 닫는 매장은 '휴일'이 늘 0)
+  const varying = (names, rowFn) => {
+    const keep = names.map((_, j) => new Set(days.map((d) => rowFn(d)[j])).size > 1);
+    return { names: names.filter((_, j) => keep[j]), row: (...a) => rowFn(...a).filter((_, j) => keep[j]) };
+  };
+  const C0 = varying(['휴일', ...(hasVac ? ['방학'] : []), '추세'], (d, t = d.t) => [d.rest ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t]);
+  const coreNames = C0.names, coreRow = C0.row;
   const core = ols(days.map((d) => coreRow(d)), y, coreNames);
-  const detNames = ['토', '일', '금', '공휴일', ...(hasVac ? ['방학'] : []), '추세'];
   const hasPubWeekday = days.some((d) => d.pub && !d.weekend);
-  const detRow = (d, t = d.t, pubAsSunday = false) => {
+  const D0 = varying(['토', '일', '금', '공휴일', ...(hasVac ? ['방학'] : []), '추세'], (d, t = d.t, pubAsSunday = false) => {
     const ph = d.pub && !d.weekend;
     return [d.dow === 6 ? 1 : 0, (d.dow === 0 || (pubAsSunday && ph)) ? 1 : 0, d.dow === 5 && !ph ? 1 : 0, ph && !pubAsSunday ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t];
-  };
+  });
+  const detNames = D0.names, detRow = D0.row;
   const detail = hasPubWeekday ? ols(days.map((d) => detRow(d)), y, detNames) : null;
   if (!core) return { error: '회귀 계산을 할 수 없습니다 (자료가 너무 단조롭습니다).' };
 
@@ -283,12 +305,14 @@ export function analyze(tables, settings = {}) {
         if (d.vac) out.vacDays++;
         const t = trendOf(date);
         const v = {};
-        for (const [k, f] of Object.entries(SC)) v[k] = adj * Math.exp(model.predict(rowFn(d, tLast + f * (t - tLast), true)));
+        d.closed = isClosed(date);
+        for (const [k, f] of Object.entries(SC)) v[k] = d.closed ? 0 : adj * Math.exp(model.predict(rowFn(d, tLast + f * (t - tLast), true)));
         dayList.push({ ...d, ...v });
       }
       for (const k of Object.keys(SC)) out[k] = sum(dayList, (d) => d[k]);
-      out.restAvg = avg(dayList.filter((d) => d.rest), (d) => d.기준);
-      out.workAvg = avg(dayList.filter((d) => !d.rest), (d) => d.기준);
+      out.restAvg = avg(dayList.filter((d) => d.rest && !d.closed), (d) => d.기준);
+      out.workAvg = avg(dayList.filter((d) => !d.rest && !d.closed), (d) => d.기준);
+      out.closedDays = dayList.filter((d) => d.closed).length;
       out.days = dayList;
       out.adj = adj;
       return out;
@@ -311,7 +335,7 @@ export function analyze(tables, settings = {}) {
     o.all = avg(ds, (d) => d.sales);
     return o;
   };
-  const wOf = (tm, date) => { const k = typeOf(date); return tm[k] ?? (k === 'H' ? tm['0'] : null) ?? tm.all; };
+  const wOf = (tm, date) => { const k = typeOf(date); if (closedTypes.has(k)) return 0; return tm[k] ?? (k === 'H' ? tm['0'] : null) ?? tm.all; };
   const calSum = (tm, m) => sum(monthDates(m), (d) => wOf(tm, d));
   const restN = (m) => monthDates(m).filter((d) => cal.isRestDay(d)).length;
   const vacN = (m) => monthDates(m).filter((d) => cal.isVacation(d)).length;
@@ -362,15 +386,16 @@ export function analyze(tables, settings = {}) {
     const T = { 기준: base, 보수: Math.min(...cands), 낙관: Math.max(...cands) };
     const out = { month: m, weekend: 0, pubWeekday: 0, holidays: [], vacDays: 0, adj: 1 };
     const dayList = monthDates(m).map((date) => {
-      const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date) };
+      const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date), closed: isClosed(date) };
       if (d.weekend) out.weekend++; else if (d.pub) { out.pubWeekday++; out.holidays.push({ date, name: cal.holiday(date).name }); }
       if (d.vac) out.vacDays++;
       const w = wOf(tmLast, date) / cs;
       return { ...d, 기준: T.기준 * w, 보수: T.보수 * w, 낙관: T.낙관 * w };
     });
     Object.assign(out, T, { days: dayList, calBase: cs, flow: flowG != null ? cs * (1 + flowG) ** k : null });
-    out.restAvg = avg(dayList.filter((d) => d.rest), (d) => d.기준);
-    out.workAvg = avg(dayList.filter((d) => !d.rest), (d) => d.기준);
+    out.restAvg = avg(dayList.filter((d) => d.rest && !d.closed), (d) => d.기준);
+    out.workAvg = avg(dayList.filter((d) => !d.rest && !d.closed), (d) => d.기준);
+    out.closedDays = dayList.filter((d) => d.closed).length;
     return out;
   });
   // 검증: 마지막 꽉 찬 달을 그 전 자료만으로 맞히기 — 2단계 vs 일별 회귀
@@ -448,13 +473,15 @@ export function analyze(tables, settings = {}) {
   const ahead = [];
   for (let i = 1; i <= 28; i++) {
     const date = addDays(last, i);
-    const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date), hol: cal.holiday(date) };
+    const d = { date, dow: dow(date), pub: cal.isPublicHoliday(date), weekend: cal.isWeekend(date), rest: cal.isRestDay(date), vac: cal.isVacation(date), hol: cal.holiday(date), closed: isClosed(date) };
     const v = wOf(tmLast, date) * factor(date.slice(0, 7));
     ahead.push({ ...d, 기준: v, lo: v * Math.exp(-Z80 * allocSig), hi: v * Math.exp(Z80 * allocSig) });
   }
   // 바쁨·한산: 4주 가운데 값(보통 평일 수준)보다 1.3배 이상이면 바쁨, 0.9배 이하면 한산
-  const med = [...ahead].sort((a, b) => a.기준 - b.기준)[14].기준;
-  ahead.forEach((d) => { d.level = d.기준 >= med * 1.3 ? '바쁨' : d.기준 <= med * 0.9 ? '한산' : '보통'; });
+  // 휴무일은 빼고 가운데 값을 잡는다
+  const openAhead = ahead.filter((d) => !d.closed).sort((a, b) => a.기준 - b.기준);
+  const med = openAhead.length ? openAhead[openAhead.length >> 1].기준 : 0;
+  ahead.forEach((d) => { d.level = d.closed ? '휴무' : d.기준 >= med * 1.3 ? '바쁨' : d.기준 <= med * 0.9 ? '한산' : '보통'; });
   const weeks = [0, 1, 2, 3].map((w) => {
     const ds = ahead.slice(w * 7, w * 7 + 7);
     return { from: ds[0].date, to: ds[6].date, 기준: sum(ds, (d) => d.기준), lo: sum(ds, (d) => d.lo), hi: sum(ds, (d) => d.hi), busy: ds.filter((d) => d.level === '바쁨').length };
@@ -510,7 +537,7 @@ export function analyze(tables, settings = {}) {
   return {
     meta: { first, last, nDays: days.length, months: months.map((m) => m.month), zones: products?.zones.map((z) => z.zone) || [],
       hasProducts: !!products, hasHourly: !!hourly, hasChannels: !!channels, calendar: { vacations: cal.vacations, useVacation: cal.useVacation } },
-    months, firstM, lastM, clusters, byDow, dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
+    months, firstM, lastM, clusters, byDow, closed: { types: [...closedTypes], rest: closedTypes.has("0") && closedTypes.has("6") },  dowBasis, midweek, restWeek, workWeek, pubDays, ticketCV,
     hourly, products, channels, unusual, retail, night, longFlow, hasDiscount: daily.some((d) => 'discount' in d),
     model: { core, detail, coreNames, detNames, contrib, corr, corrY, r2Won, coreBT, detBT, coreFit, hasVac, factors },
     forecast: { months: coreF, regression: regF, regTotal: total(regF, '기준'), twoLevel, detail: detF, totals: fTotals, detailTotal: detF ? total(detF, '기준') : null, pastTotal, products: pForecast,

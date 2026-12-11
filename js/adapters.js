@@ -77,6 +77,36 @@ function findHeader(rows, mustAny) {
   return -1;
 }
 
+// 머리줄이 두 줄로 나뉜 양식 (윗줄 '상품명 … 판매량', 아랫줄 '판매수량 · 실 판매금액'): 아랫줄 값이 있으면 그것을, 없으면 윗줄을 쓴다.
+// 돌려주는 것: { h: 마지막 머리줄 위치, header } 또는 null
+function findHeader2(rows, mustAny) {
+  const h = findHeader(rows, mustAny);
+  if (h >= 0) return { h, header: rows[h] };
+  for (let i = 0; i < Math.min(rows.length - 1, 8); i++) {
+    const top = rows[i], sub = rows[i + 1];
+    const header = Array.from({ length: Math.max(top.length, sub.length) }, (_, j) => (norm(sub[j]) ? sub[j] : top[j] ?? ''));
+    const cells = header.map(norm);
+    if (mustAny.every((group) => group.some((g) => cells.includes(norm(g))))) return { h: i + 1, header };
+  }
+  return null;
+}
+
+// 머리줄이 자료 줄보다 한 칸 밀린 양식: 머리줄 중간에 빈 칸(병합된 칸)이 있고, 자료 줄은 그보다 짧다.
+// 그런 빈 칸을 빼서 이름을 자료 칸에 맞춘다.
+function alignHeader(header, dataRows) {
+  const last = (r) => { for (let j = r.length - 1; j >= 0; j--) if (String(r[j] ?? '').trim() !== '') return j; return -1; };
+  const hl = last(header), dl = Math.max(-1, ...dataRows.slice(0, 5).map(last));
+  if (dl < 0 || dl >= hl) return header;
+  const firstName = header.findIndex((v) => String(v ?? '').trim() !== '');
+  const out = header.slice(0, firstName + 1);
+  let gaps = hl - dl;
+  for (let j = firstName + 1; j < header.length; j++) {
+    if (gaps > 0 && String(header[j] ?? '').trim() === '' && j < hl) { gaps--; continue; }
+    out.push(header[j]);
+  }
+  return out;
+}
+
 function colMap(header) {
   const cells = header.map(norm);
   const map = {};
@@ -131,7 +161,7 @@ export function detectKind(name, rows) {
   const top = rows.slice(0, 3).map((r) => r.map(norm));
   const flat = top.flat();
   if (/시간별상품/.test(n) || flat.includes('00시')) return 'hourlyProducts';
-  if (/주문채널/.test(n) || flat.includes('주문채널')) return 'channels';
+  if (/주문채널|전달방식|배달포장/.test(n) || flat.includes('주문채널')) return 'channels';
   // 월별 합계(영업월·실매출) — 일별 자료 없이 달 합계만 주는 POS
   if (flat.includes('영업월') || flat.includes('매출월') || (/월별현황|월별매출/.test(n) && !flat.includes('상품명'))) return 'monthly';
   if (/상품판매량|상품별|상품명별/.test(n) || (flat.includes('상품명') && flat.includes('판매수량'))) return 'products';
@@ -180,11 +210,13 @@ function parseMonthly(rows, file, out, checks) {
 
 // 합계 줄 대조
 function checkTotal(rows, hIdx, col, label, file, checks) {
+  // 합계 줄은 맨 아래나 머리줄 바로 아래(양식에 따라)에 있다
   const last = rows[rows.length - 1];
-  if (!isTotalRow(last) || col === undefined) return;
+  const totRow = isTotalRow(last) ? last : rows.slice(hIdx + 1, hIdx + 3).find(isTotalRow);
+  if (!totRow || col === undefined) return;
   let sum = 0;
-  for (const r of rows.slice(hIdx + 1, -1)) if (!isTotalRow(r)) sum += num(r[col]);
-  const tot = num(last[col]);
+  for (const r of rows.slice(hIdx + 1)) if (!isTotalRow(r)) sum += num(r[col]);
+  const tot = num(totRow[col]);
   const ok = Math.abs(sum - tot) <= Math.max(1, Math.abs(tot) * 1e-6);
   checks.push({ file, ok, msg: ok ? `${label} 합계 일치` : `${label}: 줄 합 ${sum.toLocaleString()} ≠ 합계 줄 ${tot.toLocaleString()}` });
 }
@@ -237,9 +269,9 @@ function parseSummary(rows, file, kind, out, checks, hint = {}) {
 }
 
 function parseProducts(rows, file, hint, out, checks) {
-  const h = findHeader(rows, [SYN.product, SYN.qty]);
-  if (h < 0) throw new Error('상품 파일에서 상품명·판매수량 열을 찾지 못했습니다');
-  const c = colMap(rows[h]);
+  const hh = findHeader2(rows, [SYN.product, SYN.qty]);
+  if (!hh) throw new Error('상품 파일에서 상품명·판매수량 열을 찾지 못했습니다');
+  const h = hh.h, c = colMap(hh.header);
   let n = 0;
   const list = [];
   for (const r of rows.slice(h + 1)) {
@@ -293,20 +325,24 @@ function parseHourlyProducts(rows, file, hint, out, checks) {
 function parseChannels(rows, file, out, checks) {
   const h = findHeader(rows, [SYN.channel, SYN.delivery]);
   if (h < 0) throw new Error('주문채널 파일에서 열 이름을 찾지 못했습니다');
-  const c = colMap(rows[h]);
+  const c = colMap(alignHeader(rows[h], rows.slice(h + 1)));
+  // 전달방식별 양식: 주문채널은 모두 '전체'이고 줄이 내점·포장·배달로 나뉜다 → 전달방식을 채널로 본다
+  const body = rows.slice(h + 1).filter((r) => !isTotalRow(r));
+  const byDelivery = body.length > 0 && body.every((r) => /^전체$/.test(String(r[c.channel] ?? '').trim()) && String(r[c.delivery] ?? '').trim() !== '전체');
   let channel = '', sub = '', period = null, sum = 0;
   for (const r of rows.slice(h + 1)) {
     if (isTotalRow(r)) continue;
     if (String(r[c.channel] ?? '').trim()) { channel = String(r[c.channel]).trim(); sub = String(r[c.sub] ?? '').trim(); }
     period = period || periodFromRange(r[c.period ?? 0]);
     const delivery = String(r[c.delivery] ?? '').trim();
-    if (delivery !== '전체') continue; // 채널마다 전체·배달·포장·내점 줄이 붙는다 → 전체 줄만 쓴다
+    if (byDelivery) { channel = delivery; sub = ''; } else if (delivery !== '전체') continue; // 채널마다 전체·배달·포장·내점 줄이 붙는다 → 전체 줄만 쓴다
     sum += num(r[c.sales]);
     out._channels.push({ period: null, channel, sub, delivery, orders: num(r[c.orders]), sales: num(r[c.sales]), discount: num(r[c.discount]) });
   }
   const last = rows[rows.length - 1];
-  if (isTotalRow(last)) {
-    const tot = num(last[c.sales]);
+  const totRow = isTotalRow(last) ? last : rows.slice(h + 1, h + 3).find(isTotalRow);
+  if (totRow) {
+    const tot = num(totRow[c.sales]);
     const ok = Math.abs(sum - tot) <= 1;
     checks.push({ file, ok, msg: ok ? '채널별 실매출 합계 일치' : `채널 '전체' 줄 합 ${sum.toLocaleString()} ≠ 합계 줄 ${tot.toLocaleString()}` });
   }
