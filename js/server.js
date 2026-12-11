@@ -4,14 +4,16 @@
 // 보내지 않는 것: 엑셀 원본·파일 이름, 법인명·사업자번호(읽을 때 이미 버림), 매장명, 연락처, 아이디·비밀번호, 홍보글.
 // 매장명과 POS의 매장(구역) 이름은 보내기 전에 '구역1'처럼 바꾼다.
 
-// 배포 후 CloudFormation 출력의 ApiUrl을 여기에 넣는다 (비밀값이 아니다 — 열쇠가 있어야 올릴 수 있음)
-export const SERVER_URL = '';
+// CloudFormation 스택 aistorebiseo-trial(시드니 ap-southeast-2)의 ApiUrl (2026-12-11 배포).
+// 비밀값이 아니다 — 매장 열쇠가 있어야 올릴 수 있고, 다른 사이트에서는 브라우저가 막는다(CORS).
+export const SERVER_URL = 'https://c2rkstvw75.execute-api.ap-southeast-2.amazonaws.com';
 export const SITE_VERSION = '20261211';
 const SCHEMA = 1;
 
-// 로컬 시험용: localhost에서만 localStorage 'aisb.devServer' 주소를 쓴다
-const DEV = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? localStorage.getItem('aisb.devServer') : null;
-export const serverUrl = () => (DEV || SERVER_URL).replace(/\/+$/, '');
+// 로컬(localhost)에서는 실서버로 보내지 않는다 — 시험 자료가 실제 매장 자료에 섞이지 않게.
+// 로컬 시험은 localStorage 'aisb.devServer'에 시험 서버 주소를 넣을 때만 켜진다.
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+export const serverUrl = () => (LOCAL ? (localStorage.getItem('aisb.devServer') || '') : SERVER_URL).replace(/\/+$/, '');
 export const serverOn = () => !!serverUrl();
 
 const OUTBOX = (id) => `aisb.outbox.${id}`;

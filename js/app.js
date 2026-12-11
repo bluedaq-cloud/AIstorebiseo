@@ -11,7 +11,7 @@ import { demoTables, DEMO_STORES } from './demo.js?v=20261210d';
 import { buildHandoff, buildHandoffMonthly, makeDraft, actionOptions, CHANNELS } from './marketing.js?v=20261210d';
 import { canMonthly, analyzeMonthly, renderMonthly } from './monthly.js?v=20261210d';
 import { mergeData, slimData, monthCoverage } from './store.js?v=20261210d';
-import { serverOn, registerStore, buildPayload, sendPayload, retryOutbox, lastSent, hasOutbox } from './server.js?v=20261211a';
+import { serverOn, registerStore, buildPayload, sendPayload, retryOutbox, lastSent, hasOutbox } from './server.js?v=20261211b';
 
 if (serverOn()) document.body.classList.add('srv');
 
@@ -199,7 +199,7 @@ function renderServer() {
   if (!u.server) {
     // 서버를 붙이기 전에 가입한 계정: 시범 참여 코드와 동의를 한 번 받아 매장 번호를 받는다
     box.innerHTML = `<p><b>서버 연결이 필요합니다.</b> 이 계정은 서버 보관을 시작하기 전에 가입했습니다. 시범 참여 조건(자료 보관)에 동의하고 시범 참여 코드를 한 번 넣어 주세요.</p>
-      <label class="check"><input type="checkbox" id="srv-agree"> <span><b>(필수)</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 서울)에 보관하는 데 동의합니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</span></label>
+      <label class="check"><input type="checkbox" id="srv-agree"> <span><b>(필수)</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 시드니(호주))에 보관하는 데 동의합니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</span></label>
       <div class="row"><input id="srv-code" type="password" autocomplete="off" placeholder="시범 참여 코드"><button type="button" id="srv-connect" class="secondary">서버 연결</button></div>`;
     $('#srv-connect').addEventListener('click', async () => {
       if (!$('#srv-agree').checked) { toast('자료 보관에 동의해 주세요.', true); return; }
