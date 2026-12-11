@@ -197,7 +197,11 @@ export function analyze(tables, settings = {}) {
     const keep = names.map((_, j) => new Set(days.map((d) => rowFn(d)[j])).size > 1);
     return { names: names.filter((_, j) => keep[j]), row: (...a) => rowFn(...a).filter((_, j) => keep[j]) };
   };
-  const C0 = varying(['휴일', ...(hasVac ? ['방학'] : []), '추세'], (d, t = d.t) => [d.rest ? 1 : 0, ...(hasVac ? [d.vac ? 1 : 0] : []), t]);
+  // 토·일 정기 휴무(평일만 영업) 매장: 영업일 안의 요일 차이를 월~목 변수로 넣는다 (금요일 기준)
+  const weekdayStore = closedTypes.has('0') && closedTypes.has('6');
+  const WD = weekdayStore ? [1, 2, 3, 4] : [];
+  const C0 = varying(['휴일', ...WD.map((w) => `${WEEKDAYS[w]}요일`), ...(hasVac ? ['방학'] : []), '추세'],
+    (d, t = d.t) => [d.rest ? 1 : 0, ...WD.map((w) => (d.dow === w ? 1 : 0)), ...(hasVac ? [d.vac ? 1 : 0] : []), t]);
   const coreNames = C0.names, coreRow = C0.row;
   const core = ols(days.map((d) => coreRow(d)), y, coreNames);
   const hasPubWeekday = days.some((d) => d.pub && !d.weekend);
@@ -246,7 +250,7 @@ export function analyze(tables, settings = {}) {
     const dom = (d) => +d.date.slice(8);
     const lagRes = (k) => days.map((d) => { const j = idx[addDays(d.date, -k)]; return j == null ? null : core.resid[j]; });
     const cands = [
-      ...[1, 2, 3, 4, 5, 6, 0].map((w) => ({ name: `${WEEKDAYS[w]}요일`, kind: 'dummy', group: '달력', x: days.map((d) => (d.dow === w ? 1 : 0)) })),
+      ...[1, 2, 3, 4, 5, 6, 0].filter((w) => !coreNames.includes(`${WEEKDAYS[w]}요일`)).map((w) => ({ name: `${WEEKDAYS[w]}요일`, kind: 'dummy', group: '달력', x: days.map((d) => (d.dow === w ? 1 : 0)) })),
       { name: '월급날 무렵(25일~말일)', kind: 'dummy', group: '달력', x: days.map((d) => (dom(d) >= 25 ? 1 : 0)) },
       { name: '월초(1~5일)', kind: 'dummy', group: '달력', x: days.map((d) => (dom(d) <= 5 ? 1 : 0)) },
       { name: '쉬는 날 전날', kind: 'dummy', group: '달력', x: days.map((d) => (!d.rest && cal.isRestDay(addDays(d.date, 1)) ? 1 : 0)) },
