@@ -89,6 +89,12 @@ export function renderReport(r, ctx) {
   const closedTypes = r.closed?.types || [];
   const closedLabel = ['1', '2', '3', '4', '5', '6', '0', 'H'].filter((k) => closedTypes.includes(k)).map((k) => CL[k]).join('·');
   const weekdayOnly = !hol && !!r.closed?.rest;
+  // 토·일은 쉬고 평일 공휴일에는 여는 매장: '휴일' 변수는 평일에 걸린 공휴일만 뜻한다
+  const wkClosed = closedTypes.includes('0') && closedTypes.includes('6');
+  const holName = wkClosed ? '공휴일' : '휴일', holDef = wkClosed ? '영업한 평일 공휴일' : '쉬는 날(토·일·공휴일)';
+  const restTxt = (f) => (wkClosed && !closedTypes.includes('H')
+    ? `휴무 ${f.weekend}일${f.pubWeekday ? ` · 평일 공휴일 ${f.pubWeekday}일(영업)` : ''}`
+    : `${hol && !closedTypes.length ? '휴일' : '휴무'} ${f.weekend + f.pubWeekday}일${f.pubWeekday ? ` · 평일 공휴일 ${f.pubWeekday}일` : ''}`);
   // 휴일·방학·추세로 잘 설명되지 않는 매장(설명력 30% 미만) — '쉬는 날 장사'라고 단정하지 않는다
   const weakFit = core.r2 < 0.3, weakHol = holX == null || holX < 1.15;
   // 매장 구분: 외식(인력·메뉴·발주) / 소매(보충·진열·이상 매출) — 같은 숫자, 다른 쓰임
@@ -114,11 +120,10 @@ export function renderReport(r, ctx) {
   const sum3 = !hol
     ? `이 매장은 <b>${weekdayOnly ? '토·일' : closedLabel}${closedTypes.includes('H') ? '·공휴일' : ''}에 쉬는 ${weekdayOnly ? '평일 영업 ' : ''}매장</b>입니다. 그래서 쉬는 날 효과 대신 영업하는 날 안의 흐름(${md.coreNames.join('·')})으로 예측하고, 쉬는 날은 0원으로 둡니다. 이 변수들로 영업일 매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.${weakFit ? ' 설명력이 낮아 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오.' : ''}`
     : weakFit
-    ? `이 매장은 <b>쉬는 날과 평일의 매출 차이가 작습니다</b>(휴일은 평일의 약 ${holX.toFixed(1)}배). 휴일·방학·추세로는 하루 매출 변동의 ${Math.round(core.r2 * 100)}%만 설명되므로, 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오. 날씨·행사·배달 같은 다른 요인이 더 클 수 있습니다.${md.factors ? ' <a href="#s-factors">다른 요인 찾기 →</a>' : ''}`
-    : `매출을 움직이는 변수는 <b>'쉬는 날'</b>입니다. 휴일(토·일·공휴일)은 평일의 약 ${holX.toFixed(1)}배${vac ? `, 방학 기간은 매출을 약 ${Math.round((vacX - 1) * 100)}% 끌어올립니다` : '입니다'}. 이 변수들만으로 일매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.`;
+    ? `이 매장은 <b>${wkClosed ? '토·일 정기 휴무 매장이고, 영업한 공휴일과 평일의 매출 차이가 작습니다' : '쉬는 날과 평일의 매출 차이가 작습니다'}</b>(${holName}은 평일의 약 ${holX.toFixed(1)}배). ${holName}·방학·추세로는 하루 매출 변동의 ${Math.round(core.r2 * 100)}%만 설명되므로, 날짜별 예측은 평소 수준을 보여 주는 정도로 보십시오. 날씨·행사·배달 같은 다른 요인이 더 클 수 있습니다.${md.factors ? ' <a href="#s-factors">다른 요인 찾기 →</a>' : ''}`
+    : `${wkClosed ? '토·일은 정기 휴무입니다. 매출을 움직이는 변수는 <b>\'평일 공휴일\'</b>입니다. 영업한 공휴일은' : '매출을 움직이는 변수는 <b>\'쉬는 날\'</b>입니다. 휴일(토·일·공휴일)은'} 평일의 약 ${holX.toFixed(1)}배${vac ? `, 방학 기간은 매출을 약 ${Math.round((vacX - 1) * 100)}% 끌어올립니다` : '입니다'}. 이 변수들만으로 일매출 변동의 ${Math.round(core.r2 * 100)}%가 설명됩니다.`;
   const hi = F.highMonth, lo = F.lowMonth;
-  const restWord = hol ? '휴일' : '휴무';
-  const sum4 = `${mlabel(hi.month)}이 가장 높고(${억(hi.기준)}, ${restWord} ${hi.weekend + hi.pubWeekday}일${hi.pubWeekday ? ` · 평일 공휴일 ${hi.pubWeekday}일` : ''}), ${mlabel(lo.month)}이 저점(${억(lo.기준)}, ${restWord} ${lo.weekend + lo.pubWeekday}일)일 가능성이 큽니다.${F.vacStarts.length && vac ? ` ${F.vacStarts.map(dlabel).join(', ')}부터는 방학 효과가 붙습니다.` : ''}`;
+  const sum4 = `${mlabel(hi.month)}이 가장 높고(${억(hi.기준)}, ${restTxt(hi)}), ${mlabel(lo.month)}이 저점(${억(lo.기준)}, ${restTxt(lo)})일 가능성이 큽니다.${F.vacStarts.length && vac ? ` ${F.vacStarts.map(dlabel).join(', ')}부터는 방학 효과가 붙습니다.` : ''}`;
   let sum5 = '';
   const pf = F.products;
   if (pf) {
@@ -263,7 +268,7 @@ export function renderReport(r, ctx) {
 
   // ── 2부 ──
   const eq = `ln(실매출) = ${core.coefs[0].b.toFixed(3)} ${core.coefs.slice(1).map((c) => `${c.b >= 0 ? '+' : '−'} ${Math.abs(c.b).toFixed(3)}·${c.name}`).join(' ')}`;
-  const defs = { 휴일: '토·일·공휴일 = 1', 방학: '방학 기간 = 1', 추세: `${dlabel(r.meta.first)}부터 경과 개월` };
+  const defs = { 휴일: wkClosed ? '영업한 평일 공휴일 = 1 (토·일은 휴무)' : '토·일·공휴일 = 1', 방학: '방학 기간 = 1', 추세: `${dlabel(r.meta.first)}부터 경과 개월` };
   // 잔차가 이웃한 날끼리 이어지면(BG 검정 p<0.05) 보통 p값이 작게 나온다 → Newey-West 보정 p값을 함께 보여 준다
   const AC = core.bg && core.bg.p < 0.05;
   const hacP = (j) => core.hac?.coefs[j]?.p;
@@ -332,7 +337,7 @@ export function renderReport(r, ctx) {
   const vacs = r.meta.calendar.useVacation ? r.meta.calendar.vacations.map((v) => `${v.name} ${v.from.replace('-', '/')}~${v.to.replace('-', '/')}`).join(', ') : '방학 효과 사용 안 함';
   const fRows = fm.map((f) => [mlabel(f.month), 백만(f.보수), `<b>${백만(f.기준)}</b>`, 백만(f.낙관), P(f.vsLast), `${f.weekend}일 / ${f.pubWeekday}일`, f.restAvg ? 만(f.restAvg) : '휴무', 만(f.workAvg)]);
   fRows.push({ hl: true, cells: ['합계', 백만(F.totals.보수), `<b>${백만(F.totals.기준)}</b>`, 백만(F.totals.낙관), '-', '-', '-', '-'] });
-  const fNotes = fm.map((f) => `<b>${mlabel(f.month)}(${억(f.기준)})</b>: ${hol ? '휴일' : '휴무'} ${f.weekend + f.pubWeekday}일${f.holidays.length ? `, 평일 공휴일 ${f.holidays.map((h) => `${dlabelW(h.date)} ${esc(h.name)}`).join(', ')}` : ', 평일 공휴일 없음'}${f.vacDays ? `, 방학 ${f.vacDays}일` : ''}. 보수~낙관 폭 ${만(f.낙관 - f.보수)}원.`);
+  const fNotes = fm.map((f) => `<b>${mlabel(f.month)}(${억(f.기준)})</b>: ${closedTypes.length ? '휴무' : '휴일'} ${wkClosed && !closedTypes.includes('H') ? f.weekend : f.weekend + f.pubWeekday}일${f.holidays.length ? `, 평일 공휴일 ${f.holidays.map((h) => `${dlabelW(h.date)} ${esc(h.name)}`).join(', ')}` : ', 평일 공휴일 없음'}${f.vacDays ? `, 방학 ${f.vacDays}일` : ''}. 보수~낙관 폭 ${만(f.낙관 - f.보수)}원.`);
 
   let pfHtml = '';
   if (pf) {
@@ -509,7 +514,7 @@ export function renderReport(r, ctx) {
     <ul class="kpis">
       <li><span>${range} 예측(기준)</span><b>${억(F.totals.기준)}</b><small>보수 ${억(F.totals.보수)} ~ 낙관 ${억(F.totals.낙관)}</small></li>
       <li><span>지난 ${M.length}개월 실매출</span><b>${억(F.pastTotal)}</b><small>${M.length > 1 ? `${mlabel(fM.month)}→${mlabel(lM.month)} ${P0(lM.sales / fM.sales - 1)}` : ''}</small></li>
-      ${holX != null ? `<li><span>휴일 매출 배수</span><b>${배(holX).replace('×', '×')}</b><small>평일 대비 · 설명력 ${Math.round(core.r2 * 100)}%</small></li>` : `<li><span>정기 휴무</span><b>${closedLabel}</b><small>예측에서 0원 · 설명력 ${Math.round(core.r2 * 100)}%</small></li>`}
+      ${holX != null ? `<li><span>${holName} 매출 배수</span><b>${배(holX).replace('×', '×')}</b><small>평일 대비 · 설명력 ${Math.round(core.r2 * 100)}%</small></li>` : `<li><span>정기 휴무</span><b>${closedLabel}</b><small>예측에서 0원 · 설명력 ${Math.round(core.r2 * 100)}%</small></li>`}
     </ul>
     <ol class="sum">${[sum1, sum2, sum3, sum4, sum5].filter(Boolean).map((s) => `<li>${s}</li>`).join('')}</ol>
     <p class="note">${scope}</p>
@@ -537,7 +542,7 @@ export function renderReport(r, ctx) {
   <section id="s2">
     <h2>2부. 예측</h2>
     ${MMo ? `<p>월 매출은 ${MMo.names.join('·')}로 달마다 오르내리는 것의 <b>${Math.round(MMo.r2 * 100)}%</b>를 설명합니다${promoC && promoC.p < 0.05 ? `. 상품할인 중인 달은 <b>${P0(promoX - 1)}</b>` : ''}. 날짜별로는:</p>` : ''}
-    <p>${hol ? '쉬는 날(토·일·공휴일)' : `영업일의 ${md.coreNames.filter((n) => n !== '추세').join('·') || '흐름'}`}${hol && vac ? '·방학' : ''}·추세 ${md.coreNames.length}가지로 하루 매출이 오르내리는 것의 <b>${Math.round(core.r2 * 100)}%</b>를 설명합니다. 점주용으로 줄이면: <b>${hol ? `휴일은 평일의 ${holX.toFixed(1)}배` : `${closedLabel} 휴무(0원)`}${vac ? `, 방학은 ${P0(vacX - 1)}` : ''}, 매달 ${P(trM)}</b>.</p>
+    <p>${hol ? holDef : `영업일의 ${md.coreNames.filter((n) => n !== '추세').join('·') || '흐름'}`}${hol && vac ? '·방학' : ''}·추세 ${md.coreNames.length}가지로 하루 매출이 오르내리는 것의 <b>${Math.round(core.r2 * 100)}%</b>를 설명합니다. 점주용으로 줄이면: <b>${hol ? `${holName}은 평일의 ${holX.toFixed(1)}배${wkClosed ? '(토·일 휴무)' : ''}` : `${closedLabel} 휴무(0원)`}${vac ? `, 방학은 ${P0(vacX - 1)}` : ''}, 매달 ${P(trM)}</b>.</p>
     ${tlHtml}
     <p>아래 회귀분석은 날짜별 차이(${md.coreNames.join('·')})를 설명하는 데 씁니다.</p>
     <details class="stat"><summary>통계 자세히 보기 — ${MMo ? '월 회귀식·' : ''}일별 회귀식·계수·신뢰구간</summary>

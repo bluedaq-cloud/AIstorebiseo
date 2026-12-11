@@ -21,7 +21,7 @@ export const SYN = {
   sales: ['실매출', '실매출액', '실판매금액', '매출', '매출액', 'sales'],
   orders: ['주문건수', '주문수', '거래건수', '결제건수', '건수', 'orders'],
   zone: ['매장명', '매장', '구역'],
-  category: ['판매카테고리', '카테고리', '분류', '상품분류'],
+  category: ['판매카테고리', '판매카테고리명', '카테고리', '카테고리명', '분류', '상품분류'],
   product: ['상품명', '메뉴명', '품목명', '상품'],
   qty: ['판매수량', '수량'],
   amount: ['실판매금액', '실상품매출', '실매출', '판매금액', '매출금액', '금액'],
@@ -149,6 +149,12 @@ export function rangePeriod(range) {
 const lastDay = (ym) => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
 const fullMonths = (range) => range && +range.from.slice(8) === 1 && +range.to.slice(8) === lastDay(range.to.slice(0, 7));
 
+// '26-09-01 ~ 26-11-30' → { from, to } (날짜 두 개가 다 읽힐 때만)
+function rangeFromCell(s) {
+  const m = /^(\S+)\s*~\s*(\S+)/.exec(String(s ?? ''));
+  const a = m && parseDate(m[1]), b = m && parseDate(m[2]);
+  return a && b ? { from: a, to: b } : null;
+}
 function periodFromRange(s) {
   const m = /^(\S+)\s*~\s*(\S+)/.exec(String(s ?? ''));
   const a = parseDate(m ? m[1] : s);
@@ -245,13 +251,16 @@ function parseSummary(rows, file, kind, out, checks, hint = {}) {
   const key = kind === 'hourlySummary' ? SYN.hourLabel : SYN.weekday;
   const h = findHeader(rows, [key, SYN.sales]);
   if (h < 0) throw new Error('요약 파일에서 열 이름을 찾지 못했습니다');
-  const c = colMap(rows[h]);
-  const periodCol = c.date ?? c.period;
-  let period = null, total = 0;
+  const c0 = colMap(rows[h]);
+  const periodCol = c0.date ?? c0.period;
+  // 머리줄이 자료보다 한 칸 밀린 양식에 맞춘다 (기간 칸이 채워진 자료 줄 기준)
+  const c = colMap(alignHeader(rows[h], rows.slice(h + 1).filter((r) => !isTotalRow(r) && String(r[periodCol ?? 0] ?? '').trim())));
+  let period = null, total = 0, cellRange = null;
   const hourly = [];
   for (const r of rows.slice(h + 1)) {
     if (isTotalRow(r)) continue;
     period = period || periodFromRange(r[periodCol]);
+    cellRange = cellRange || rangeFromCell(r[periodCol]);
     total += num(r[c.sales]);
     if (kind === 'hourlySummary') {
       const hm = /^\s*(\d{1,2})\s*(?:시|~|-|:)/.exec(String(r[c.hourLabel]));
@@ -262,6 +271,8 @@ function parseSummary(rows, file, kind, out, checks, hint = {}) {
   // 기간 열이 없는 양식: 파일 이름의 조회 기간을 쓴다. 여러 달에 걸치면 달별로 나눌 수 없어 검산에만 쓴다
   let range = null;
   if (!period && hint.range) { period = rangePeriod(hint.range); range = hint.range; }
+  // 기간 칸이 여러 달(예: 9/1~11/30)이면 그 기간 전체로 검산한다
+  if (cellRange && cellRange.from.slice(0, 7) !== cellRange.to.slice(0, 7)) { period = rangePeriod(cellRange); range = cellRange; }
   if (period && period.includes('~')) { out.summaries.push({ kind, period: null, range, total, file }); return { period, periods: [] }; }
   out.summaries.push({ kind, period, range: range && !fullMonths(range) ? range : null, total, file });
   if (kind === 'hourlySummary') out._hourlySummary.push({ period, rows: hourly });
@@ -271,7 +282,7 @@ function parseSummary(rows, file, kind, out, checks, hint = {}) {
 function parseProducts(rows, file, hint, out, checks) {
   const hh = findHeader2(rows, [SYN.product, SYN.qty]);
   if (!hh) throw new Error('상품 파일에서 상품명·판매수량 열을 찾지 못했습니다');
-  const h = hh.h, c = colMap(hh.header);
+  const h = hh.h, c = colMap(alignHeader(hh.header, rows.slice(h + 1).filter((r) => !isTotalRow(r) && String(r[colMap(hh.header).product] ?? '').trim())));
   let n = 0;
   const list = [];
   for (const r of rows.slice(h + 1)) {

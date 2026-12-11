@@ -6,7 +6,7 @@
 
 import { makeCalendar, daysInMonth, nextMonth } from './calendar.js?v=20261210d';
 import { ols } from './stats.js?v=20261210d';
-import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js?v=20261211b';
+import { esc, 억, 만, 백만, 원, P, P0, mlabel, josa, table, bars } from './report.js?v=20261211c';
 
 const sum = (a, f = (x) => x) => a.reduce((s, x) => s + f(x), 0);
 const avg = (a, f) => (a.length ? sum(a, f) / a.length : 0);
