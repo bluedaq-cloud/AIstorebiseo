@@ -4,191 +4,52 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>AI 매장비서 클과장 — 무료 시범</title>
-<link rel="stylesheet" href="assets/style.css?v=20261211c">
+<title>AI 매장비서 클과장 — 다온시스템 홈페이지로 옮겼습니다</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1f3d;color:#fff;font-family:'Pretendard','Malgun Gothic','Apple SD Gothic Neo',sans-serif;word-break:keep-all}
+  .box{max-width:520px;margin:24px;padding:32px 28px;border-radius:18px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);text-align:center;line-height:1.7}
+  h1{font-size:22px;margin:0 0 10px}
+  p{color:#c9d4e6;font-size:15px;margin:0 0 18px}
+  a{display:inline-block;background:#ff6b00;color:#fff;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:24px}
+  small{display:block;margin-top:16px;color:#8fa1bf;font-size:12.5px}
+</style>
 </head>
 <body>
-<header class="top">
-  <div class="brand"><span class="logo">클</span> <span class="brand-sub">AI 매장비서</span> <b>클과장</b> <span class="beta">무료 시범</span></div>
-  <div class="who" data-view="home"><span id="who"></span> <button id="logout" class="ghost">로그아웃</button></div>
-</header>
-
-<main>
-  <!-- 로그인 · 가입 -->
-  <section data-view="login" class="view">
-    <div class="hero">
-      <h1>매출 엑셀을 올리면,<br><span>클과장이 앞날을 예측하고 홍보글</span>까지 써 드립니다.</h1>
-      <p>POS에서 내려받은 월별 매출 엑셀을 올리고 <b>리포트 요청</b>을 누르세요. 요일·휴일·방학 효과를 계산해 매출 흐름, 예측, 실행 제안을 한 장으로 정리합니다. <b>외식 매장</b>은 바쁜 날·시간과 메뉴 변화를, <b>소매 매장</b>은 상품별 보충 기준·진열 정리·평소와 다른 날을 중심으로 봅니다.</p>
-      <div class="demo-type" role="radiogroup" aria-label="미리 볼 매장">
-        <span class="choices-label">미리 볼 매장을 고르세요</span>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="demo-type" value="food" checked><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>가상 카페 예시</small></span></label>
-          <label class="choice"><input type="radio" name="demo-type" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>가상 무인 반찬가게 예시</small></span></label>
-        </div>
-      </div>
-      <div class="flow">
-        <div class="flow-card">
-          <span class="flow-icon s1" aria-hidden="true">📊<i>1</i></span>
-          <div class="flow-text">
-            <b>① AI 매출예측 리포트</b>
-            <p>POS 매출 엑셀을 올리면 지난 매출을 정리하고, 앞으로 4주는 날짜별(바쁜 날·한산한 날), 다음 3개월은 보수·기준·낙관으로 예측합니다.</p>
-          </div>
-          <button id="demo" class="secondary">가상 매장으로 리포트 미리 보기</button>
-        </div>
-        <div class="flow-card">
-          <span class="flow-icon s2" aria-hidden="true">📣<i>2</i></span>
-          <div class="flow-text">
-            <b>② AI 마케팅·홍보</b> <small>리포트를 받으면 열림</small>
-            <p>리포트가 찾은 한산한 시간·다가오는 휴일·뜨는 상품으로 홍보 게시글 초안을 씁니다.</p>
-          </div>
-          <button id="demo-mkt" class="secondary">가상 매장으로 마케팅·홍보 미리 보기</button>
-        </div>
-      </div>
-      <p class="safe srv-off">🔒 올린 자료와 가입 정보는 <b>이 브라우저 안에만</b> 저장·처리됩니다. 다온시스템을 포함해 어디에도 보내지 않습니다.</p>
-      <p class="safe srv-on">🔒 엑셀 원본·매장명·연락처·비밀번호는 <b>이 브라우저 밖으로 나가지 않습니다</b>. 리포트를 만들 때 <b>매출 통계와 예측 결과만</b> 다온시스템 서버(AWS 시드니(호주))에 보관해 서비스 개선에 씁니다.</p>
-      <details class="guide trial"><summary>무료 시범 안내 — 기간·범위·자료 처리</summary>
-        <ul class="small">
-          <li><b>대상</b>: 다온시스템 고객 매장을 대상으로 한 제한된 무료 체험입니다.</li>
-          <li><b>범위</b>: ① AI 매출예측 리포트와 ② AI 마케팅·홍보 모두 무료입니다.</li>
-          <li><b>기간</b>: 시범 기간 동안 무료이며, 다온시스템 고객사는 계속 무상 지원합니다.</li>
-          <li class="srv-off"><b>자료 처리</b>: 시범 기간 동안 자료는 이 브라우저에만 있고, '저장된 자료 지우기'로 언제든 지울 수 있습니다. 브라우저 기록을 지우면 함께 지워집니다.</li>
-          <li class="srv-on"><b>자료 처리</b>: 엑셀은 이 브라우저 안에서 읽습니다. 리포트를 만들 때 매출 통계(일별·월별·시간대·상품별 매출)와 예측 결과를 다온시스템 서버(AWS 시드니(호주))에 보관하고, 서비스 개선에만 씁니다. 다른 곳에 제공하지 않으며, 시범이 끝나고 1년 뒤 또는 요청하시면 지웁니다. 엑셀 원본·매장명·연락처·아이디·비밀번호는 보내지 않습니다.</li>
-          <li><b>예측</b>: 지난 매출로 계산한 참고값입니다. 실행 여부는 점주님이 정하십니다.</li>
-        </ul>
-      </details>
-    </div>
-    <div class="cards two">
-      <form id="login-form" class="card">
-        <h2>로그인</h2>
-        <label>아이디 <input name="id" placeholder="가입할 때 정한 아이디" autocomplete="username" required></label>
-        <label>비밀번호 <input name="pw" type="password" autocomplete="current-password" required></label>
-        <button type="submit">로그인</button>
-        <p id="issued" class="issued" hidden></p>
-      </form>
-      <form id="setpw-form" class="card" hidden>
-        <h2>내 비밀번호 정하기</h2>
-        <p class="small"><b class="setpw-id"></b> 아이디는 예전 공통 비밀번호로 만든 계정입니다. 이제부터 쓸 비밀번호를 정해 주세요.</p>
-        <label>새 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
-        <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
-        <button type="submit">정하고 들어가기</button>
-      </form>
-      <form id="signup-form" class="card">
-        <h2>시범 가입 <small>매장 구분만 고르면 됩니다</small></h2>
-        <fieldset class="seg"><legend>매장 구분</legend>
-          <div class="choices">
-            <label class="choice"><input type="radio" name="storeType" value="food" checked><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>카페·음식점·베이커리</small></span></label>
-            <label class="choice"><input type="radio" name="storeType" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>편의점·무인매장·반찬가게</small></span></label>
-          </div>
-        </fieldset>
-        <label>매장명 <small>(선택)</small> <input name="name" placeholder="예: 클과장 카페"></label>
-        <label>세부 업종 <small>(선택)</small> <input name="industry" placeholder="예: 카페, 한식, 무인 반찬"></label>
-        <label>지역 <small>(선택 · 홍보글 해시태그에 씀)</small> <input name="region" placeholder="예: 서울 성동구"></label>
-        <label>시범 참여 코드 <small>(시범사업기간 임시코드 : daon)</small> <input name="code" type="text" autocomplete="off" required></label>
-        <label for="su-id">내 아이디 <small>(8~20자 · 영문 소문자로 시작, 영문·숫자·. _ -)</small></label>
-        <div class="id-row">
-          <input id="su-id" name="id" minlength="8" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="예: daon2024store" required aria-describedby="id-msg">
-          <button type="button" id="id-check" class="ghost">사용 가능 확인</button>
-        </div>
-        <p id="id-msg" class="id-msg small" aria-live="polite"></p>
-        <div class="grid2">
-          <label>내 비밀번호 <small>(8자 이상)</small> <input name="pw" type="password" minlength="8" autocomplete="new-password" required></label>
-          <label>비밀번호 확인 <input name="pw2" type="password" minlength="8" autocomplete="new-password" required></label>
-        </div>
-        <div class="consent srv-on">
-          <label class="check"><input type="checkbox" name="agree" value="1"> <span><b>(필수) 시범 참여 조건 — 자료 보관에 동의합니다.</b> 리포트를 만들 때 매출 통계와 예측 결과를 다온시스템 서버(AWS 시드니(호주))에 보관합니다. 서비스 개선에만 쓰고, 시범 종료 1년 뒤 또는 요청 시 지웁니다.</span></label>
-          <details class="small"><summary>보내는 것 · 보내지 않는 것</summary>
-            <ul>
-              <li><b>보냄</b>: 매장 구분·세부 업종·시·도, 일별·월별·시간대·상품별·주문채널별 매출 표, 예측 결과(3개월 시나리오·4주 날짜별 예측·회귀식·검증 오차), 서버가 정한 매장 번호</li>
-              <li><b>보내지 않음</b>: 엑셀 원본과 파일 이름, 법인명·사업자번호, 매장명(POS의 매장 이름은 '구역1'처럼 바꿈), 연락처, 아이디·비밀번호, 홍보글</li>
-            </ul>
-          </details>
-        </div>
-        <button type="submit">가입하기</button>
-        <div class="notice small">
-          <b>시범 계정 안내</b>
-          <p><b>아이디와 비밀번호는 직접 정합니다</b>. 비밀번호는 그대로 저장하지 않고 풀 수 없게 바꾼 값만 이 브라우저에 둡니다. 다른 사이트와 같은 비밀번호는 쓰지 마세요.</p>
-          <p><b>비밀번호를 잊으면 찾을 수 없습니다</b>. 이때는 브라우저의 이 사이트 자료를 지우고 다시 가입해 주세요.</p>
-          <p class="srv-off">가입 정보와 매출 자료는 이 브라우저에만 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
-          <p class="srv-on">가입 정보와 올린 자료는 이 브라우저에 저장되어 다른 기기에서는 보이지 않습니다. 연락처·주소는 받지 않습니다.</p>
-        </div>
-      </form>
-    </div>
-  </section>
-
-  <!-- 홈 -->
-  <section data-view="home" class="view" hidden>
-    <p id="store-info" class="store"></p>
-    <div class="svc-head"><span class="svc-no">서비스 1</span><h2>AI 매출예측 리포트</h2><span id="svc1-state" class="tag"></span></div>
-    <div class="card step">
-      <h2><span class="num">1</span> 매출 자료 올리기</h2>
-      <fieldset class="seg" id="type-seg"><legend>매장 구분 <small>리포트의 할 일·보충 기준이 달라집니다</small></legend>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="homeType" value="food"><span class="opt"><i aria-hidden="true">☕</i><b>외식 매장</b><small>바쁜 날·시간, 메뉴, 인력·발주</small></span></label>
-          <label class="choice"><input type="radio" name="homeType" value="retail"><span class="opt"><i aria-hidden="true">🛒</i><b>소매 매장</b><small>상품 보충 기준, 진열 정리, 평소와 다른 날</small></span></label>
-        </div>
-      </fieldset>
-      <p>POS 관리자 화면에서 내려받은 엑셀(.xlsx)을 <b>파일 이름 그대로</b> 올리세요. <b>한 달씩 올려도 쌓입니다</b> — 새 달은 더해지고, 같은 달을 다시 올리면 새 파일로 바뀝니다. 올리는 자료는 포스·키오스크 등 매출 관리자 서버 화면에서 다운로드한 월간 일별 매출현황, 시간별 매출현황, 요일별 매출현황, 상품별 매출현황 등이며, 최소 2개월 이상 최대 12개월입니다.</p>
-      <details class="guide"><summary>POS에서 어떤 파일을 받나요?</summary>
-        <p class="small">매출 리포트 메뉴에서 기간을 <b>한 달</b>로 정하고 엑셀로 내려받습니다. 메뉴 이름은 POS마다 조금씩 다릅니다.</p>
-        <ol class="small">
-          <li><b>일자별 매출</b> — 꼭 필요 (예: 일자별매출요약)</li>
-          <li>상품 판매량 — 구역·카테고리·상품 분석과 상품별 예측 (예: 매장별 상품 판매량)</li>
-          <li>시간별 상품매출 또는 시간별 매출 — 시간대 변화 (예: 시간별상품매출요약)</li>
-          <li>요일별 매출 — 검산용 (예: 요일별매출요약)</li>
-          <li>주문채널별 매출 — 키오스크·QR·배달 비중 (예: 주문채널별매출상세)</li>
-        </ol>
-        <p class="small muted">일별 CSV(날짜·실매출·주문건수)만 있어도 리포트는 나옵니다.</p>
-      </details>
-      <label id="drop" class="drop">
-        <input id="file-input" type="file" accept=".xlsx,.csv" multiple hidden>
-        <b>여기로 파일을 끌어 놓거나 눌러서 고르세요</b>
-        <span>.xlsx · .csv — 이 브라우저 안에서만 읽습니다</span>
-      </label>
-      <div id="files"></div>
-      <button id="clear-data" class="ghost small">저장된 자료 지우기</button>
-    </div>
-
-    <details class="card step">
-      <summary><h2><span class="num">2</span> 휴일·방학 설정 <small>예측이 정확해집니다</small></h2></summary>
-      <form id="settings-form">
-        <label class="check"><input type="checkbox" id="use-vac" name="useVac"> <span>방학 효과를 예측에 넣기 (학생·가족 손님이 있는 매장)</span></label>
-        <div id="vac-rows"></div>
-        <p class="muted small">MM-DD 형식. 겨울방학처럼 해를 넘기면 12-24 ~ 03-02 처럼 적으세요.</p>
-        <label>추가 휴일 <small>(한 줄에 하나: 2026-05-04 재량휴업)</small><textarea id="extra-hol" name="extra" rows="2"></textarea></label>
-        <label>공휴일에서 뺄 날 <small>(한 줄에 하나: 2026-05-01)</small><textarea id="removed-hol" name="removed" rows="2"></textarea></label>
-        <button type="submit" class="secondary">설정 저장</button>
-      </form>
-    </details>
-
-    <div class="card step cta">
-      <h2><span class="num">3</span> 리포트 요청</h2>
-      <p>클과장이 지난 매출을 정리하고, 앞으로 4주는 날짜별로, 다음 3개월은 보수·기준·낙관으로 예측합니다. 맨 위 '점주 한 장'에 다음 2주와 할 일 3가지가 나옵니다. 숫자는 모두 코드가 계산하고, 문장은 그 숫자로만 씁니다.</p>
-      <button id="request" disabled>리포트 요청</button>
-      <div id="srv-box" class="srv-box srv-on"></div>
-    </div>
-
-    <div class="svc-head"><span class="svc-no">서비스 2</span><h2>AI 마케팅·홍보</h2><span id="svc2-state" class="tag"></span></div>
-    <div id="svc2" class="card svc2"></div>
-  </section>
-
-  <!-- 서비스 2 미리 보기 (가상 매장) -->
-  <section data-view="mktdemo" class="view" hidden>
-    <div class="rp-bar"><button id="mkt-back" class="ghost">← 돌아가기</button><span class="demo-label">가상 매장 미리 보기</span></div>
-    <div class="svc-head"><span class="svc-no">서비스 2</span><h2>AI 마케팅·홍보</h2><span class="tag ok">미리 보기</span></div>
-    <div id="mkt-demo-slot" class="card svc2"></div>
-    <div class="rp-bar rp-bottom"><button id="mkt-back2" class="ghost">← 돌아가기</button></div>
-  </section>
-
-  <!-- 리포트 -->
-  <section data-view="report" class="view" hidden>
-    <div class="rp-bar"><button id="back" class="ghost">← 돌아가기</button><span class="rp-actions"><button id="to-mkt" hidden>서비스 2 · 홍보글 만들기 →</button><button id="print" class="secondary">인쇄 · PDF 저장</button></span></div>
-    <div id="report-slot"></div>
-    <div class="rp-bar rp-bottom"><button id="back2" class="ghost">← 돌아가기</button></div>
-  </section>
-</main>
-
-<div id="toast" class="toast" hidden></div>
-<footer class="site-foot">AI 매장비서 클과장 · 무료 시범 서비스 · 다온시스템 · 숫자는 코드가, 문장은 클과장이, 결정은 점주가.</footer>
-<script type="module" src="js/app.js?v=20261211g"></script>
+<div class="box">
+  <h1>AI 매장비서 클과장이 다온시스템 홈페이지로 옮겼습니다</h1>
+  <p id="msg">쓰시던 계정과 매출 자료를 함께 옮기는 중입니다. 잠시만 기다려 주세요.</p>
+  <a id="go" href="https://www.daonsysteminc.com/ai/">새 주소로 가기</a>
+  <small>새 주소: www.daonsysteminc.com/ai<br>자료는 이 브라우저 안에서만 옮겨지며 인터넷 서버로 보내지 않습니다.</small>
+</div>
+<script>
+// 이 브라우저에 저장된 시범 사이트 자료(aisb.*)를 새 주소로 넘긴다.
+// 주소의 # 뒤에 담아 보내므로 서버로는 전송되지 않는다. 받는 쪽: daonsystem/ai/js/migrate.js
+(async function () {
+  var NEW = 'https://www.daonsysteminc.com/ai/';
+  var go = function (url) { location.replace(url); };
+  try {
+    var items = {};
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf('aisb.') === 0 && k !== 'aisb.devServer') items[k] = localStorage.getItem(k);
+    }
+    if (!items['aisb.users']) { go(NEW); return; }
+    var json = JSON.stringify({ v: 1, at: new Date().toISOString(), items: items });
+    var bytes, mode;
+    if ('CompressionStream' in window) {
+      var stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer()); mode = 'g';
+    } else {
+      bytes = new TextEncoder().encode(json); mode = 'j';
+    }
+    var s = '';
+    for (var j = 0; j < bytes.length; j += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(j, j + 0x8000));
+    var b64 = btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    go(NEW + '#import=' + mode + '.' + b64);
+  } catch (e) {
+    document.getElementById('msg').textContent = '자동으로 옮기지 못했습니다. 아래 버튼으로 새 주소로 가신 뒤, 다온시스템(010-3350-2125)에 문의해 주세요.';
+  }
+})();
+</script>
 </body>
 </html>

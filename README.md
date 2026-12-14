@@ -1,5 +1,11 @@
 # AI 매장비서 클과장 — 무료 시범 사이트
 
+> **2026-12-14 다온시스템 홈페이지로 옮겼습니다 — 운영 주소: https://www.daonsysteminc.com/ai/**
+> - 앱 코드는 이제 [`bluedaq-cloud/daonsystem`](https://github.com/bluedaq-cloud/daonsystem) 저장소의 `ai/` 폴더에서 관리합니다. **이 저장소에서 고쳐도 운영 사이트에는 반영되지 않습니다.**
+> - 이 주소(bluedaq-cloud.github.io/AIstorebiseo)의 `index.html`은 이전 페이지입니다. 들어오면 그 브라우저에 저장된 계정·자료(`aisb.*`)를 주소의 `#import=` 뒤에 담아 새 주소로 넘기고(서버로 보내지 않음), 새 사이트의 `ai/js/migrate.js`가 받아 저장합니다.
+> - 서버(CloudFormation `aistorebiseo-trial`)의 허용 주소에 `https://www.daonsysteminc.com`을 더했습니다. 서버 설계·배포 문서(`server/`, `docs/`)는 이 저장소에 그대로 둡니다.
+> - 아래 내용과 `js/` 파일은 이전 당시(2026-12-11 판)의 기록입니다.
+
 점주용 AI 서비스 두 가지를 시험하는 무료 시범 사이트입니다. **외식 매장**(카페·음식점)과 **소매 매장**(편의점·무인매장·반찬가게)을 골라 쓰며, 같은 매출 자료라도 매장 구분에 따라 할 일과 보는 표가 달라집니다.
 
 | 서비스 | 하는 일 |
