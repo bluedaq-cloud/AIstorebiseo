@@ -3,6 +3,7 @@ Description: >-
   AI 매장비서 클과장 — 시범 매장의 매출 통계·예측 리포트 받기 (프로젝트 리전 — 이 프로젝트는 ap-southeast-2 시드니).
   가입(POST /register): 시범 참여 코드 확인 → 매장 번호·올리기 열쇠 발급.
   받기(POST /upload): 열쇠 확인 → gzip JSON을 S3에 보관. 브라우저는 보내기만 하고 읽어 오지 않는다.
+  접속 수(POST /hit): 홈페이지 주요 페이지의 하루 방문 수만 센다(쿠키·IP·주소 저장 없음). 표 항목 storeId = hit#YYYY-MM-DD(한국 날짜).
   이 파일에는 비밀값이 없다. 시범 참여 코드는 원문 대신 SHA-256 해시만 받는다(사이트 js/app.js의 PW_HASH와 같은 값).
 
 Parameters:
@@ -111,7 +112,7 @@ Resources:
   Fn:
     Type: AWS::Lambda::Function
     Properties:
-      Description: 클과장 시범 — 매장 가입·통계 받기
+      Description: 클과장 시범 — 매장 가입·통계 받기·홈페이지 접속 수
       Runtime: nodejs22.x
       Architectures: [arm64]
       Handler: index.handler
@@ -145,6 +146,19 @@ Resources:
             try { b = JSON.parse(raw); } catch { return R(400, { error: 'json' }); }
             if (!b || typeof b !== 'object') return R(400, { error: 'json' });
             try {
+              if (ev.rawPath === '/hit') {
+                // 홈페이지 접속 수: 페이지 이름·하루 첫 방문·세션 첫 페이지·유입처 갈래만 더한다. 다른 값은 받지 않는다
+                const P = ['home', 'intro', 'roi', 'app'], RF = ['naver', 'google', 'daum', 'direct', 'other'];
+                const og = (ev.headers && ev.headers.origin) || '';
+                if (!/^https:\/\/(www\.)?daonsysteminc\.com$/.test(og) || !P.includes(b.p)) return { statusCode: 204 };
+                const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+                const N = { '#p': 'pv_' + b.p }, A = ['#p :one'];
+                if (b.u === 1) { N['#u'] = 'visitors'; A.push('#u :one'); }
+                if (b.s === 1) { N['#s'] = 'sessions'; N['#r'] = 'ref_' + (RF.includes(b.r) ? b.r : 'other'); A.push('#s :one', '#r :one'); }
+                await db.send(new UpdateItemCommand({ TableName: E.TABLE, Key: { storeId: { S: 'hit#' + day } },
+                  UpdateExpression: 'ADD ' + A.join(', '), ExpressionAttributeNames: N, ExpressionAttributeValues: { ':one': { N: '1' } } }));
+                return { statusCode: 204 };
+              }
               if (ev.rawPath === '/register') {
                 if (typeof b.code !== 'string' || !same(H(b.code), E.TRIAL_HASH)) return R(403, { error: 'code' });
                 const storeId = 's_' + crypto.randomBytes(9).toString('base64url');
@@ -211,6 +225,13 @@ Resources:
     Properties:
       ApiId: !Ref Api
       RouteKey: POST /upload
+      Target: !Sub 'integrations/${ApiIntegration}'
+
+  HitRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /hit
       Target: !Sub 'integrations/${ApiIntegration}'
 
   ApiStage:
